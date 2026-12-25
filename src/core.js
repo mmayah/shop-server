@@ -840,6 +840,15 @@ function saveSale(opt){
         paid: s(tt.total), description: 'اجمالى قيمة الفاتورة رقم ' + inv + ' ', pay_date: date, invoice: inv });
     }
     auditAdd('بيع', 'invoice', inv, '', fmt(tt.total) + ' ج.م · ' + cart.length + ' سطر', '');
+    /* 2.1.76: أي سعر اتعدّل في السطر بيتسجل بالاسم والقديم والجديد ورقم الفاتورة */
+    try {
+      cart.forEach(function(l){
+        if (l.__oldPrice !== undefined && round2(n(l.__oldPrice)) !== round2(n(l.price))){
+          auditAdd('تعديل سعر في فاتورة', 'price', inv, s(round2(n(l.__oldPrice))), s(round2(n(l.price))),
+            l.name + ' · ' + fmtQty(l.qty) + ' وحدة');
+        }
+      });
+    } catch(e) {}
     return { invoice: inv, total: tt.total, discount: tt.disc + tt.extra };
   }, 'make_order');
 }
