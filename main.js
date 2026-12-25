@@ -142,6 +142,16 @@ ipcMain.handle('srv:status', function () { return statusPayload(); });
 
 ipcMain.handle('srv:backupNow', function () { return doBackup('hourly'); });
 
+/* 1.0.7: إعادة تعيين كلمة سر المطور — من نافذة السيرفر على الجهاز نفسه بس */
+ipcMain.handle('srv:resetDev', function () {
+  try {
+    if (!srv) return { ok: false, error: 'السيرفر مش شغال' };
+    const r = srv.resetDevPassword();
+    slog('reset gama password from the server window');
+    return r;
+  } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+
 ipcMain.handle('srv:pickDir', async function () {
   const r = await dialog.showOpenDialog(win, { title: 'اختار مجلد النسخ الاحتياطي', properties: ['openDirectory', 'createDirectory'] });
   if (r.canceled || !r.filePaths.length) return { ok: false, cancelled: true };

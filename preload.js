@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('shopServer', {
   status: () => ipcRenderer.invoke('srv:status'),
   backupNow: () => ipcRenderer.invoke('srv:backupNow'),
+  resetDevPassword: () => ipcRenderer.invoke('srv:resetDev'),
   pickDir: () => ipcRenderer.invoke('srv:pickDir'),
   restore: (name) => ipcRenderer.invoke('srv:restore', name),
   openData: () => ipcRenderer.invoke('srv:openData'),

@@ -62,6 +62,7 @@
     <div class="btns">
       <button id="uCheck" class="ghost">تحقق من تحديث</button>
       <button id="fw" class="ghost">السماح في الفايروول</button>
+      <button id="resetDev" class="ghost">إعادة تعيين كلمة سر المطور</button>
     </div>
     <div class="muted" id="msg" style="margin-top:8px"></div>
   </div>
@@ -106,6 +107,21 @@
   $('bPick').onclick = async () => { const r = await window.shopServer.pickDir(); if (r.ok) say('مجلد النسخ: ' + r.dir); refresh(); };
   $('bOpen').onclick = () => window.shopServer.openData();
   $('fw').onclick = async () => { const r = await window.shopServer.firewall(); say(r.ok ? r.note : 'فشل: ' + r.error, !r.ok); };
+  /* 1.0.7: إعادة تعيين كلمة سر gama — تظهر مرة واحدة على الشاشة، وتتحفظ فورًا */
+  $('resetDev').onclick = async () => {
+    if (!confirm('إعادة تعيين كلمة سر حساب المطور gama؟\nهتطلع كلمة سر جديدة على الشاشة دي مرة واحدة بس.')) return;
+    const r = await window.shopServer.resetDevPassword();
+    if (!r || !r.ok) { say('فشل: ' + ((r && r.error) || 'حصل خطأ'), true); return; }
+    const box = document.createElement('div');
+    box.className = 'card';
+    box.innerHTML = '<h2>كلمة سر المطور الجديدة — تظهر مرة واحدة</h2>' +
+      '<div class="muted">انسخها وسجّلها دلوقتي. مش هتظهر تاني، والبرنامج مش بيحفظها كنص.</div>' +
+      '<div style="font-size:26px;font-weight:800;direction:ltr;text-align:center;background:#e8f5f1;border-radius:12px;padding:14px;margin:10px 0;letter-spacing:2px">' + r.password + '</div>' +
+      '<div class="muted">المستخدم: gama · غيّرها بعد أول دخول من صفحة المطور.</div>';
+    document.querySelector('main').appendChild(box);
+    say('اتعملت كلمة سر جديدة لحساب gama — انسخها من الكارت اللي تحت.', false);
+    refresh();
+  };
   $('uCheck').onclick = async () => {
     $('uCheck').disabled = true; say('بيفحص التحديثات…');
     const r = await window.shopServer.checkUpdate();

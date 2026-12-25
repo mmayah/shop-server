@@ -453,8 +453,32 @@ function createShopServer(opts) {
     });
   }
 
+  /* 1.0.7: إعادة تعيين كلمة سر gama — دالة داخلية بينده عليها برنامج السيرفر نفسه
+     (Electron IPC من نافذة السيرفر على الجهاز). مفيش أي endpoint في الـHTTP بيعمل ده،
+     فمستحيل حد من الشبكة يوصله. */
+  function resetDevPassword() {
+    const t = curTables();
+    const sg = t.signup || [];
+    let row = sg.filter(function (r) { return String(r.user_name || '').toLowerCase() === 'gama'; })[0];
+    if (!row) {
+      row = { id: 'gama-reset-' + Date.now(), user_name: 'gama', first_name: 'المدير', last_name: '', Phone: '', active: '1', fail_count: '0', lock_until: '0' };
+      sg.push(row);
+      t.signup = sg;
+    }
+    const pw = 'gama-' + crypto.randomBytes(6).toString('hex');
+    row.user_password = pwHash(pw);
+    row.active = '1';
+    row.fail_count = '0';
+    row.lock_until = '0';
+    const next = { version: state.version + 1, saved_at: new Date().toISOString(), data: state.data };
+    writeState(next);
+    log('إعادة تعيين كلمة سر gama من نافذة السيرفر');
+    return { ok: true, password: pw, user: 'gama', version: next.version };
+  }
+
   return {
     server: server,
+    resetDevPassword: resetDevPassword,
     listen: listen,
     getPort: function () { return port; },
     addresses: localAddresses,
