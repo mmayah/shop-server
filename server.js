@@ -241,8 +241,9 @@ function createShopServer(opts) {
         return json(res, 200, { ok: true, token: token, user: String(row.user_name), version: state.version, data: state.data });
       }).catch(function () { json(res, 400, { error: 'طلب غير صالح' }); });
     }
-    /* كل حاجة تحت /api محتاجة توكن (ما عدا الدخول) */
-    if (u.pathname.indexOf('/api/') === 0 && !tokenUser(req)) {
+    /* كل حاجة تحت /api محتاجة توكن — ما عدا الدخول وفحص الحالة
+       (/api/status بياناته مش بيانات محل: نسخة وبورت والأجهزة، والأجهزة بتكتشف بيه السيرفر قبل الدخول) */
+    if (u.pathname.indexOf('/api/') === 0 && u.pathname !== '/api/status' && !tokenUser(req)) {
       return json(res, 401, { error: 'محتاج تسجيل دخول' });
     }
     if (u.pathname === '/status') {
