@@ -486,10 +486,68 @@ ACT.userPassSave = function(d){
     u.user_password = h;
     /* كلمة سر gama اتغيرت → التنبيه يختفي */
     try { if (String(u.user_name || '').trim().toLowerCase() === 'gama'){ var ad = T('app_data')[0]; if (ad) ad.gama_default_pw = '0'; } } catch(e){}
-    save(); closeModal(); toast('تم تغيير كلمة السر', 'ok');
+    savePasswordHash(u.user_name, h).then(function(res){
+      if (res && res.ok === false) return toast('تعذّر حفظ كلمة السر على السيرفر: ' + res.error, 'bad');
+      save(); closeModal(); toast('تم تغيير كلمة السر', 'ok');
+    });
   });
 };
 /* ACT.userDel في admin.js — بتمسح من signup وpermissions مع بعض */
+/* 1.0.9: كل مستخدم يغيّر كلمة سره بنفسه — نفس الشكل في النسختين */
+ACT.myPass = function(){
+  if (!S.user) return toast('لازم تدخل الأول', 'bad');
+  openModal({
+    title: 'تغيير كلمة السر — ' + (S.user.username || ''),
+    body: '<div class="field"><label>كلمة السر الحالية</label><input class="inp" id="mp-old" type="password" dir="ltr" data-autofocus autocomplete="off"></div>' +
+          '<div class="field"><label>كلمة السر الجديدة</label><input class="inp" id="mp-p1" type="password" dir="ltr" autocomplete="off"></div>' +
+          '<div class="field"><label>أعد كتابة الجديدة</label><input class="inp" id="mp-p2" type="password" dir="ltr" autocomplete="off"></div>',
+    actions: '<button class="btn" data-act="modalClose">إلغاء</button><button class="btn primary" data-act="myPassSave">حفظ</button>'
+  });
+};
+ACT.myPassSave = function(){
+  var g = function(id){ return String((document.getElementById(id) || {}).value || ''); };
+  var u = T('signup').filter(function(x){ return String(x.user_name || '').toLowerCase() === String(S.user.username || '').toLowerCase(); })[0];
+  if (!u) return toast('حسابك مش موجود في المستخدمين', 'bad');
+  var oldP = g('mp-old'), p1 = g('mp-p1'), p2 = g('mp-p2');
+  if (p1.length < 4) return toast('كلمة السر قصيرة — 4 حروف/أرقام على الأقل', 'bad');
+  if (p1 !== p2) return toast('التأكيد مش مطابق لكلمة السر', 'bad');
+  pwVerify(oldP, u.user_password).then(function(okOld){
+    if (!okOld) return toast('كلمة السر الحالية غلط', 'bad');
+    return pwMake(p1).then(function(h){
+      u.user_password = h; u.fail_count = '0'; u.lock_until = '0';
+      try { if (String(u.user_name || '').toLowerCase() === 'gama'){ var ad = T('app_data')[0]; if (ad) ad.gama_default_pw = '0'; } } catch(e){}
+      return savePasswordHash(u.user_name, h, p1, oldP).then(function(res){
+        if (res && res.ok === false) return toast('تعذّر حفظ كلمة السر على السيرفر: ' + res.error, 'bad');
+        if (!res.self) save();
+        closeModal(); render();
+        auditAdd('تغيير كلمة سر', 'user', u.user_name, '', '', 'بنفسه');
+        toast('تم تغيير كلمة السر', 'ok');
+      });
+    });
+  });
+};
+/* المدير: تصفير كلمة سر مستخدم — كلمة سر جديدة تظهر مرة واحدة */
+ACT.userResetPass = function(d){
+  if (typeof need === 'function' && !need('users','تغيير كلمات السر')) return;
+  var u = T('signup').filter(function(x){ return String(x.id) === String(d.id); })[0];
+  if (!u) return;
+  confirmBox('تصفير كلمة السر', 'هتتعمل كلمة سر جديدة للمستخدم <b>' + esc(u.user_name) + '</b> وتظهر مرة واحدة.', 'تصفير', function(){
+    var abc = 'abcdefghjkmnpqrstuvwxyz23456789', np = '';
+    for (var i = 0; i < 6; i++) np += abc.charAt(Math.floor(Math.random() * abc.length));
+    pwMake(np).then(function(h){
+      u.user_password = h; u.fail_count = '0'; u.lock_until = '0';
+      return savePasswordHash(u.user_name, h).then(function(res){
+        if (res && res.ok === false) return toast('تعذّر الحفظ على السيرفر: ' + res.error, 'bad');
+        save(); render();
+        auditAdd('تصفير كلمة سر', 'user', u.user_name, '', '', 'مدير');
+        openModal({ title: 'كلمة السر الجديدة — تظهر مرة واحدة',
+          body: '<div class="sub">سلّمها للمستخدم «' + esc(u.user_name) + '» وغيّرها بعد أول دخول.</div>' +
+                '<div style="direction:ltr;text-align:center;font-size:26px;font-weight:800;letter-spacing:2px;background:#e8f5f1;border-radius:12px;padding:14px;margin:10px 0">' + esc(np) + '</div>',
+          actions: '<button class="btn primary" data-act="modalClose">تمام</button>' });
+      });
+    });
+  }, true);
+};
 ACT.userPerms = function(d){
   var u = T('signup').filter(function(x){ return String(x.id) === String(d.id); })[0];
   if (!u) return;
@@ -1376,10 +1434,13 @@ FORMS.pwForceSave = function(f){
   pwMake(p1).then(function(h){
     row.user_password = h; row.fail_count = '0'; row.lock_until = '0';
     try { var ad = (T('app_data') || [])[0]; if (ad) ad.gama_default_pw = '0'; } catch(e){}
-    S.pwForce = null;
-    S.user = { username: row.user_name, perms: permsOf(row.user_name) };
-    save(); render();
-    toast('اتحفظت كلمة السر الجديدة', 'ok');
+    savePasswordHash(row.user_name, h, p1).then(function(res){
+      if (res && res.ok === false) return toast('تعذّر حفظ كلمة السر على السيرفر: ' + res.error, 'bad');
+      S.pwForce = null;
+      S.user = { username: row.user_name, perms: permsOf(row.user_name) };
+      save(); render();
+      toast('اتحفظت كلمة السر الجديدة', 'ok');
+    });
   });
 };
 FORMS.login = function(f){

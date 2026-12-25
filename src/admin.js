@@ -26,6 +26,8 @@ SCREENS.users = function(){
       '<td>' + (String(u.admin) === '1' ? 'مدير' : 'كاشير') + '</td>' +
       '<td class="c">' + cnt + ' / ' + ALL_PERMS.length + '</td>' +
       '<td class="c"><button class="btn sm" data-act="userEdit" data-id="' + esc(u.id) + '">صلاحيات</button>' +
+      '<button class="btn sm" data-act="userPass" data-id="' + esc(u.id) + '">كلمة السر</button>' +
+      '<button class="btn sm ghost" data-act="userResetPass" data-id="' + esc(u.id) + '">تصفير</button>' +
       '<button class="btn sm danger" data-act="userDel" data-id="' + esc(u.id) + '">✕</button></td></tr>';
   });
   h += '</tbody></table></div>' +
@@ -1004,7 +1006,12 @@ ACT.gamaSetPass = function(){
     row.fail_count = '0'; row.lock_until = '0';
     /* 2.1.73: العلم لازم يتصفّر هنا كمان — كان بيفضل 1 فالتنبيه يفضل يظهر بعد التغيير */
     try { var ad = (T('app_data') || [])[0]; if (ad) ad.gama_default_pw = '0'; } catch(e){}
-    save(); render();
-    toast('اتحفظت كلمة سر gama — هتشتغل على أجهزة السيرفر كمان', 'ok');
+    /* 2.1.76: في وضع السيرفر بنكتبها في الحالة المركزية ونتأكد إنها اتخزنت */
+    savePasswordHash(row.user_name, h, p1).then(function(res){
+      if (res && res.ok === false) return toast('تعذّر حفظ كلمة السر على السيرفر: ' + res.error, 'bad');
+      if (!res.self) save();
+      render();
+      toast('اتحفظت كلمة سر gama — هتشتغل على كل الأجهزة', 'ok');
+    });
   });
 };

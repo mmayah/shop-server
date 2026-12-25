@@ -120,6 +120,23 @@ function createShopServer(opts) {
   }
   const loginFails = new Map();
   const LOCK_TRIES = 5, LOCK_MIN = 5;
+
+/* نصوص عربية مطابقة لنسخة الجهاز: 1 محاولة · 2 محاولتين · 3-10 محاولات · 11+ محاولة */
+function arTries(n){
+  n = Math.max(0, parseInt(n, 10) || 0);
+  if (n === 0) return 'مفيش محاولات فاضلة';
+  if (n === 1) return 'محاولة واحدة';
+  if (n === 2) return 'محاولتين';
+  if (n <= 10) return n + ' محاولات';
+  return n + ' محاولة';
+}
+function lockWaitText(mins){
+  mins = Math.max(1, parseInt(mins, 10) || 1);
+  if (mins === 1) return 'دقيقة واحدة';
+  if (mins === 2) return 'دقيقتين';
+  if (mins <= 10) return mins + ' دقايق';
+  return mins + ' دقيقة';
+}
   function findUser(name) {
     const dbs = (state.data && state.data.dbs) || {};
     const cur = (state.data && state.data.cur && dbs[state.data.cur]) ? dbs[state.data.cur] : dbs[Object.keys(dbs)[0]];
@@ -286,18 +303,24 @@ function createShopServer(opts) {
         const rec = loginFails.get(key) || { n: 0, until: 0 };
         if (rec.until && Date.now() < rec.until) {
           const mins = Math.ceil((rec.until - Date.now()) / 60000);
-          return json(res, 429, { error: 'مقفول مؤقتًا بعد محاولات غلط — استنى ' + mins + ' دقيقة', locked: true, minutes: mins });
+          return json(res, 429, { error: 'مقفول مؤقتًا — استنى ' + lockWaitText(mins) + ' وحاول تاني', locked: true, minutes: mins });
         }
         const row = findUser(body.user);
         const okPass = row && pwCheck(body.pass, row.user_password);
         if (!row || !okPass) {
           rec.n = (rec.n || 0) + 1;
-          if (rec.n >= LOCK_TRIES) { rec.until = Date.now() + LOCK_MIN * 60000; rec.n = 0; }
+          let justLocked = false;
+          if (rec.n >= LOCK_TRIES) { rec.until = Date.now() + LOCK_MIN * 60000; rec.n = 0; justLocked = true; }
           loginFails.set(key, rec);
+          /* نفس نصوص نسخة الجهاز بالحرف — رسائل الخطأ والقفل متطابقة في النسختين */
+          if (justLocked) return json(res, 429, { error: 'تم قفل الدخول ' + LOCK_MIN + ' دقايق بعد ' + LOCK_TRIES + ' محاولات غلط', locked: true, minutes: LOCK_MIN });
+          const left = Math.max(0, LOCK_TRIES - (rec.n || 0));
+          const isGamaRow = String((findUser(body.user) || {}).user_name || '').toLowerCase() === 'gama';
+          const msg = isGamaRow ? 'اسم المستخدم أو كلمة السر غلط' : 'اسم المستخدم أو كلمة السر غلط — باقي ' + arTries(left);
           /* تهدئة تصاعدية: ثانية، ثانيتين، 4، وبعدها 8 كحد أقصى */
           const wait = Math.min(1000 * Math.pow(2, Math.max(0, (rec.n || 1) - 1)), 8000);
           return new Promise(function (r) { setTimeout(r, wait); }).then(function () {
-            return json(res, 401, { error: 'اسم المستخدم أو كلمة السر غلط', attemptsLeft: Math.max(0, LOCK_TRIES - (rec.n || 0)) });
+            return json(res, 401, { error: msg, attemptsLeft: left });
           });
         }
         loginFails.delete(key);

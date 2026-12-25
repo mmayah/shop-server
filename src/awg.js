@@ -147,6 +147,11 @@ function topNavHTML(){
     }
     h += '</div>';
   });
+  /* 1.0.9: تبويب «السيرفر» — على جهاز السيرفر بس (نافذة الإلكترون)، للمدير والمطور */
+  if (typeof srvPageOK === 'function' && srvPageOK()){
+    h += '<div class="awgt-wrap"><a class="awgt' + (S.route === 'srvpage' ? ' on' : '') + '" href="#/srvpage">' +
+         '<span class="tni">' + icon('box', 15) + '</span>السيرفر</a></div>';
+  }
   h += '</div>';
   return h;
 }
@@ -174,6 +179,7 @@ function headerHTML(){
       '<span class="sp"></span>' +
       '<span class="u">' + esc(who) + '</span>' +
       '<span class="sp"></span>' +
+      (S.user ? '<button class="ic" data-act="myPass" title="تغيير كلمة السر">' + icon('lock', 16) + '</button>' : '') +
       '<button class="ic" data-act="go" data-route="settings" title="الإعدادات">' + icon('gear', 17) + '</button>' +
       (S.user ? '<button class="ic hdr-exit" data-act="logout" title="خروج">' + icon('logout', 15) + '<span>خروج</span></button>' : '') +
     '</div>';

@@ -61,13 +61,16 @@ function iconPath() {
   return fs.existsSync(p) ? p : undefined;
 }
 
+/* 1.0.9: نافذة البرنامج كامل على جهاز السيرفر — نفس شاشات نسخة الجهاز،
+   بتفتح على بيانات السيرفر المحلي، وجواها تبويب «السيرفر» الإضافي. */
 function createWindow() {
   win = new BrowserWindow({
-    width: 720, height: 640, title: 'GAMA SOLUTIONS — سيرفر المحل',
+    width: 1280, height: 820, minWidth: 1024, minHeight: 680, title: 'GAMA SOLUTIONS',
     icon: iconPath(), autoHideMenuBar: true, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
   });
-  win.loadFile(path.join(__dirname, 'status.html'));
+  const port = srv ? srv.getPort() : 8090;
+  win.loadURL('http://127.0.0.1:' + port + '/');
   win.once('ready-to-show', function () { win.show(); });
   win.on('close', function (e) {
     if (!app.isQuitting) { e.preventDefault(); win.hide(); }
@@ -150,6 +153,15 @@ ipcMain.handle('srv:resetDev', function () {
     slog('reset gama password from the server window');
     return r;
   } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+});
+
+/* 1.0.9: التشغيل مع ويندوز من جوه صفحة السيرفر */
+ipcMain.handle('srv:autostart', function (_e, on) {
+  try {
+    if (typeof on === 'boolean') app.setLoginItemSettings({ openAtLogin: on, path: process.execPath });
+    const st = app.getLoginItemSettings();
+    return { ok: true, on: !!st.openAtLogin };
+  } catch (e) { return { ok: false, on: false, error: String((e && e.message) || e) }; }
 });
 
 ipcMain.handle('srv:pickDir', async function () {
@@ -249,7 +261,8 @@ app.on('ready', function () {
       tray = new Tray(ic ? nativeImage.createFromPath(ic) : nativeImage.createEmpty());
       tray.setToolTip('GAMA SOLUTIONS — سيرفر المحل');
       tray.setContextMenu(Menu.buildFromTemplate([
-        { label: 'فتح شاشة السيرفر', click: function () { if (win) { win.show(); win.focus(); } } },
+        { label: 'فتح البرنامج', click: function () { if (win) { win.show(); win.focus(); } } },
+        { label: 'صفحة السيرفر', click: function () { if (win) { win.show(); win.focus(); try { win.webContents.executeJavaScript("go('srvpage')"); } catch (e) {} } } },
         { label: 'نسخة احتياطية الآن', click: function () { try { doBackup('hourly'); } catch (e) {} } },
         { type: 'separator' },
         { label: 'خروج', click: function () { app.isQuitting = true; app.quit(); } }

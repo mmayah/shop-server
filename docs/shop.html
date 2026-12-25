@@ -1328,6 +1328,77 @@ function srvAuthHeaders(extra){
 }
 function srvSetToken(t){ SRV.token = String(t || ''); try { localStorage.setItem('awg_srv_token', SRV.token); } catch(e){} }
 function srvLogout(){ srvSetToken(''); SRV.needLogin = true; S.user = null; try { renderLogin(); } catch(e){} }
+/* 2.1.76: تغيير كلمة السر في وضع السيرفر — قراءة ثم كتابة بنسخة صحيحة،
+   إعادة محاولة عند التعارض، وتأكيد إن الهاش اتخزن فعلًا على السيرفر. */
+function srvWritePassword(name, hash){
+  var nm = String(name || '').trim().toLowerCase();
+  var attempt = function(tries){
+    return fetch(SRV.base + '/api/state', { cache: 'no-store', headers: srvAuthHeaders() })
+      .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(st){
+        var data = st.data || {};
+        var dbs = data.dbs || {};
+        var key = data.cur || Object.keys(dbs)[0];
+        var tbl = (dbs[key] && dbs[key].tables) || {};
+        var sg = tbl.signup || [];
+        var row = sg.filter(function(x){ return String(x.user_name || '').trim().toLowerCase() === nm; })[0];
+        if (!row) throw new Error('المستخدم مش موجود على السيرفر');
+        row.user_password = hash;
+        row.fail_count = '0'; row.lock_until = '0';
+        var ad = (tbl.app_data || [])[0]; if (ad) ad.gama_default_pw = '0';
+        return fetch(SRV.base + '/api/state', { method: 'POST', cache: 'no-store',
+            headers: srvAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ version: st.version, data: data }) })
+          .then(function(r){ return r.json().then(function(j){ j.__status = r.status; return j; }); })
+          .then(function(j){
+            if (j.__status === 409 && tries > 0) return attempt(tries - 1);
+            if (j.__status === 403) throw new Error(j.error || 'مش من صلاحيتك');
+            if (j.__status !== 200) throw new Error(j.error || ('HTTP ' + j.__status));
+            return fetch(SRV.base + '/api/state', { cache: 'no-store', headers: srvAuthHeaders() })
+              .then(function(r){ return r.json(); })
+              .then(function(st2){
+                var d2 = st2.data || {}, k2 = d2.cur || Object.keys(d2.dbs)[0];
+                var sg2 = ((d2.dbs[k2] || {}).tables || {}).signup || [];
+                var r2 = sg2.filter(function(x){ return String(x.user_name || '').trim().toLowerCase() === nm; })[0];
+                if (!r2 || String(r2.user_password) !== String(hash)) throw new Error('التغيير مااتحفظش على السيرفر');
+                SRV.ver = st2.version;
+                srvApply(d2);
+                return { ok: true, version: st2.version };
+              });
+          });
+      })
+      .catch(function(e){ return { ok: false, error: String((e && e.message) || e) }; });
+  };
+  return attempt(2);
+}
+/* مسار واحد لكل تغيير كلمة سر: سيرفر أو محلي */
+function savePasswordHash(userName, hash, plain, oldPlain){
+  if (typeof SRV !== 'undefined' && SRV.on){
+    var me = String((S.user && S.user.username) || '').toLowerCase();
+    var target = String(userName || '').toLowerCase();
+    /* 1.0.9: المستخدم بيغيّر كلمته بنفسه → مسار السيرفر المخصص (مسموح لأي مستخدم مسجّل)،
+       مش كتابة الحالة المركزية اللي للمدير بس */
+    if (target === me && plain && typeof srvSelfPassword === 'function') return srvSelfPassword(plain, oldPlain || '');
+    if (typeof srvWritePassword === 'function') return srvWritePassword(userName, hash);
+  }
+  return Promise.resolve({ ok: true, local: true });
+}
+/* تغيير المستخدم لكلمة سره على السيرفر: /api/password — بيرجّع توكن جديد فالدخول مايقعش */
+function srvSelfPassword(plain, oldPlain){
+  return fetch(SRV.base + '/api/password', { method: 'POST', cache: 'no-store',
+      headers: srvAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ pass: String(plain || ''), old: String(oldPlain || '') }) })
+    .then(function(r){ return r.json().then(function(j){ j.__status = r.status; return j; }); })
+    .then(function(j){
+      if (j.__status !== 200) return { ok: false, error: j.error || 'تعذّر تغيير كلمة السر' };
+      if (j.token) srvSetToken(j.token);
+      SRV.ver = j.version || 0;
+      if (j.data) srvApply(j.data);
+      return { ok: true, self: true };
+    })
+    .catch(function(){ return { ok: false, error: 'السيرفر مش شغال' }; });
+}
+
 /* دخول على السيرفر: السيرفر هو اللي بيتحقق وبيطلع توكن */
 function srvLogin(user, pass){
   return fetch(SRV.base + '/api/login', { method: 'POST', cache: 'no-store',
@@ -3217,7 +3288,8 @@ var ROUTES = {
   held:      {title:'الفواتير المعلقة', ico:'pause', perm:'s_pos'},
   settings:  {title:'الإعدادات',    ico:'gear', perm:'s_withdrawn'},
   invoice:   {title:'فاتورة',       ico:'receipt', perm:'s_invoices'},
-  dev:       {title:'صفحة المطور',  ico:'gear', perm:null}
+  dev:       {title:'صفحة المطور',  ico:'gear', perm:null},
+  srvpage:   {title:'السيرفر',      ico:'box', perm:null}
 };
 var NAV_ORDER = ['pos','invoices','items','stats','more'];
 var MORE_ORDER = ['stock','returns','purchases','expenses','customers','held','settings'];
@@ -7591,10 +7663,68 @@ ACT.userPassSave = function(d){
     u.user_password = h;
     /* كلمة سر gama اتغيرت → التنبيه يختفي */
     try { if (String(u.user_name || '').trim().toLowerCase() === 'gama'){ var ad = T('app_data')[0]; if (ad) ad.gama_default_pw = '0'; } } catch(e){}
-    save(); closeModal(); toast('تم تغيير كلمة السر', 'ok');
+    savePasswordHash(u.user_name, h).then(function(res){
+      if (res && res.ok === false) return toast('تعذّر حفظ كلمة السر على السيرفر: ' + res.error, 'bad');
+      save(); closeModal(); toast('تم تغيير كلمة السر', 'ok');
+    });
   });
 };
 /* ACT.userDel في admin.js — بتمسح من signup وpermissions مع بعض */
+/* 1.0.9: كل مستخدم يغيّر كلمة سره بنفسه — نفس الشكل في النسختين */
+ACT.myPass = function(){
+  if (!S.user) return toast('لازم تدخل الأول', 'bad');
+  openModal({
+    title: 'تغيير كلمة السر — ' + (S.user.username || ''),
+    body: '<div class="field"><label>كلمة السر الحالية</label><input class="inp" id="mp-old" type="password" dir="ltr" data-autofocus autocomplete="off"></div>' +
+          '<div class="field"><label>كلمة السر الجديدة</label><input class="inp" id="mp-p1" type="password" dir="ltr" autocomplete="off"></div>' +
+          '<div class="field"><label>أعد كتابة الجديدة</label><input class="inp" id="mp-p2" type="password" dir="ltr" autocomplete="off"></div>',
+    actions: '<button class="btn" data-act="modalClose">إلغاء</button><button class="btn primary" data-act="myPassSave">حفظ</button>'
+  });
+};
+ACT.myPassSave = function(){
+  var g = function(id){ return String((document.getElementById(id) || {}).value || ''); };
+  var u = T('signup').filter(function(x){ return String(x.user_name || '').toLowerCase() === String(S.user.username || '').toLowerCase(); })[0];
+  if (!u) return toast('حسابك مش موجود في المستخدمين', 'bad');
+  var oldP = g('mp-old'), p1 = g('mp-p1'), p2 = g('mp-p2');
+  if (p1.length < 4) return toast('كلمة السر قصيرة — 4 حروف/أرقام على الأقل', 'bad');
+  if (p1 !== p2) return toast('التأكيد مش مطابق لكلمة السر', 'bad');
+  pwVerify(oldP, u.user_password).then(function(okOld){
+    if (!okOld) return toast('كلمة السر الحالية غلط', 'bad');
+    return pwMake(p1).then(function(h){
+      u.user_password = h; u.fail_count = '0'; u.lock_until = '0';
+      try { if (String(u.user_name || '').toLowerCase() === 'gama'){ var ad = T('app_data')[0]; if (ad) ad.gama_default_pw = '0'; } } catch(e){}
+      return savePasswordHash(u.user_name, h, p1, oldP).then(function(res){
+        if (res && res.ok === false) return toast('تعذّر حفظ كلمة السر على السيرفر: ' + res.error, 'bad');
+        if (!res.self) save();
+        closeModal(); render();
+        auditAdd('تغيير كلمة سر', 'user', u.user_name, '', '', 'بنفسه');
+        toast('تم تغيير كلمة السر', 'ok');
+      });
+    });
+  });
+};
+/* المدير: تصفير كلمة سر مستخدم — كلمة سر جديدة تظهر مرة واحدة */
+ACT.userResetPass = function(d){
+  if (typeof need === 'function' && !need('users','تغيير كلمات السر')) return;
+  var u = T('signup').filter(function(x){ return String(x.id) === String(d.id); })[0];
+  if (!u) return;
+  confirmBox('تصفير كلمة السر', 'هتتعمل كلمة سر جديدة للمستخدم <b>' + esc(u.user_name) + '</b> وتظهر مرة واحدة.', 'تصفير', function(){
+    var abc = 'abcdefghjkmnpqrstuvwxyz23456789', np = '';
+    for (var i = 0; i < 6; i++) np += abc.charAt(Math.floor(Math.random() * abc.length));
+    pwMake(np).then(function(h){
+      u.user_password = h; u.fail_count = '0'; u.lock_until = '0';
+      return savePasswordHash(u.user_name, h).then(function(res){
+        if (res && res.ok === false) return toast('تعذّر الحفظ على السيرفر: ' + res.error, 'bad');
+        save(); render();
+        auditAdd('تصفير كلمة سر', 'user', u.user_name, '', '', 'مدير');
+        openModal({ title: 'كلمة السر الجديدة — تظهر مرة واحدة',
+          body: '<div class="sub">سلّمها للمستخدم «' + esc(u.user_name) + '» وغيّرها بعد أول دخول.</div>' +
+                '<div style="direction:ltr;text-align:center;font-size:26px;font-weight:800;letter-spacing:2px;background:#e8f5f1;border-radius:12px;padding:14px;margin:10px 0">' + esc(np) + '</div>',
+          actions: '<button class="btn primary" data-act="modalClose">تمام</button>' });
+      });
+    });
+  }, true);
+};
 ACT.userPerms = function(d){
   var u = T('signup').filter(function(x){ return String(x.id) === String(d.id); })[0];
   if (!u) return;
@@ -8481,10 +8611,13 @@ FORMS.pwForceSave = function(f){
   pwMake(p1).then(function(h){
     row.user_password = h; row.fail_count = '0'; row.lock_until = '0';
     try { var ad = (T('app_data') || [])[0]; if (ad) ad.gama_default_pw = '0'; } catch(e){}
-    S.pwForce = null;
-    S.user = { username: row.user_name, perms: permsOf(row.user_name) };
-    save(); render();
-    toast('اتحفظت كلمة السر الجديدة', 'ok');
+    savePasswordHash(row.user_name, h, p1).then(function(res){
+      if (res && res.ok === false) return toast('تعذّر حفظ كلمة السر على السيرفر: ' + res.error, 'bad');
+      S.pwForce = null;
+      S.user = { username: row.user_name, perms: permsOf(row.user_name) };
+      save(); render();
+      toast('اتحفظت كلمة السر الجديدة', 'ok');
+    });
   });
 };
 FORMS.login = function(f){
@@ -9668,6 +9801,8 @@ SCREENS.users = function(){
       '<td>' + (String(u.admin) === '1' ? 'مدير' : 'كاشير') + '</td>' +
       '<td class="c">' + cnt + ' / ' + ALL_PERMS.length + '</td>' +
       '<td class="c"><button class="btn sm" data-act="userEdit" data-id="' + esc(u.id) + '">صلاحيات</button>' +
+      '<button class="btn sm" data-act="userPass" data-id="' + esc(u.id) + '">كلمة السر</button>' +
+      '<button class="btn sm ghost" data-act="userResetPass" data-id="' + esc(u.id) + '">تصفير</button>' +
       '<button class="btn sm danger" data-act="userDel" data-id="' + esc(u.id) + '">✕</button></td></tr>';
   });
   h += '</tbody></table></div>' +
@@ -10646,8 +10781,192 @@ ACT.gamaSetPass = function(){
     row.fail_count = '0'; row.lock_until = '0';
     /* 2.1.73: العلم لازم يتصفّر هنا كمان — كان بيفضل 1 فالتنبيه يفضل يظهر بعد التغيير */
     try { var ad = (T('app_data') || [])[0]; if (ad) ad.gama_default_pw = '0'; } catch(e){}
-    save(); render();
-    toast('اتحفظت كلمة سر gama — هتشتغل على أجهزة السيرفر كمان', 'ok');
+    /* 2.1.76: في وضع السيرفر بنكتبها في الحالة المركزية ونتأكد إنها اتخزنت */
+    savePasswordHash(row.user_name, h, p1).then(function(res){
+      if (res && res.ok === false) return toast('تعذّر حفظ كلمة السر على السيرفر: ' + res.error, 'bad');
+      if (!res.self) save();
+      render();
+      toast('اتحفظت كلمة سر gama — هتشتغل على كل الأجهزة', 'ok');
+    });
+  });
+};
+
+;
+/* صفحة «السيرفر» — تظهر جوه البرنامج على جهاز السيرفر بس (نافذة الإلكترون)،
+   للمدير والمطور. الأجهزة التانية اللي بتفتح من المتصفح ماعندهاش الجسر ده،
+   فالصفحة والتبويب مش بيظهروا عندها خالص. */
+function srvBridge(){
+  try { return (typeof window !== 'undefined' && window.shopServer) ? window.shopServer : null; }
+  catch (e) { return null; }
+}
+function srvPageOK(){
+  if (!srvBridge()) return false;
+  try { return isDevUser() || can('users') || can('shopData'); } catch (e) { return false; }
+}
+var SRVPG = { st: null, msg: '', bad: false, busy: false, timer: null, auto: null };
+
+function srvPageLoad(cb){
+  var b = srvBridge();
+  if (!b) return;
+  if (SRVPG.loading) return;
+  SRVPG.loading = true;
+  b.status().then(function (s) {
+    SRVPG.loading = false;
+    var before = JSON.stringify(SRVPG.st || null);
+    var after = JSON.stringify(s || null);
+    SRVPG.st = s;
+    /* بنعيد الرسم بس لو الحالة اتغيرت فعلًا — منعًا للف والدوران */
+    if (S.route === 'srvpage' && before !== after) render();
+    if (cb) cb(s);
+  }).catch(function (e) {
+    SRVPG.loading = false;
+    SRVPG.msg = 'تعذّر قراءة حالة السيرفر: ' + ((e && e.message) || e);
+    SRVPG.bad = true;
+    if (S.route === 'srvpage') render();
+  });
+  try {
+    if (b.autostart) b.autostart().then(function (a) { SRVPG.auto = !!(a && a.on); }).catch(function () {});
+  } catch (e) {}
+}
+function srvSay(t, bad){ SRVPG.msg = t || ''; SRVPG.bad = !!bad; render(); }
+
+SCREENS.srvpage = function () {
+  var s = SRVPG.st || {};
+  var h = pageHead('السيرفر', 'متابعة السيرفر والأجهزة المتصلة — على جهاز السيرفر بس');
+  h += '<div class="card"><div class="list-row" style="display:block">' +
+      '<div class="lbl" style="font-size:12px;color:#61756f">العنوان اللي الأجهزة التانية بتكتبه في المتصفح</div>' +
+      '<div style="direction:ltr;text-align:center;font-weight:800;font-size:20px;letter-spacing:.5px;background:#e8f5f1;border-radius:10px;padding:10px;margin-top:6px">' +
+        esc(s.url || 'مش متاح — اتأكد إن الجهاز على الشبكة') + '</div>' +
+      (s.addresses && s.addresses.length > 1 ? '<div class="sub" style="direction:ltr;margin-top:4px">' + esc(s.addresses.join(' · ')) + '</div>' : '') +
+    '</div></div>';
+
+  h += '<div class="card">' +
+      '<div class="list-row"><div class="g"><b>الأجهزة المتصلة دلوقتي</b><span>عدد الأجهزة المفتوحة على السيرفر</span></div><b>' + fmt(s.clients || 0) + '</b></div>' +
+      '<div class="list-row"><div class="g"><b>رقم نسخة البيانات</b><span>بيزيد مع كل حفظ</span></div><b>' + fmt(s.dataVersion || 0) + '</b></div>' +
+      '<div class="list-row"><div class="g"><b>آخر حفظ</b><span>' + esc(s.savedAt ? new Date(s.savedAt).toLocaleString('ar-EG') : '—') + '</span></div><span></span></div>' +
+      '<div class="list-row"><div class="g"><b>إصدار البرنامج</b><span>سيرفر</span></div><b>' + esc(s.version || '') + '</b></div>' +
+    '</div>';
+
+  h += '<div class="card">' +
+      '<div class="list-row"><div class="g"><b>النسخ الاحتياطي</b><span style="direction:ltr;word-break:break-all">' + esc(s.backupDir || '') + '</span></div><span></span></div>' +
+      '<div class="btn-row">' +
+        '<button class="btn primary sm" data-act="srvBackupNow">نسخة احتياطية الآن</button>' +
+        '<button class="btn sm" data-act="srvPickDir">تغيير المجلد</button>' +
+        '<button class="btn sm ghost" data-act="srvOpenData">افتح مكان البيانات</button>' +
+      '</div>';
+  var bs = (s.backups || []).slice(0, 8);
+  if (bs.length) {
+    h += '<div class="tw" style="margin-top:8px"><table><thead><tr><th>النسخة</th><th>الحجم</th><th></th></tr></thead><tbody>';
+    bs.forEach(function (b) {
+      h += '<tr><td>' + esc(new Date(b.modified).toLocaleString('ar-EG')) + '</td>' +
+           '<td>' + Math.round((b.bytes || 0) / 1024) + ' كيلو</td>' +
+           '<td><button class="btn sm ghost" data-act="srvRestore" data-name="' + esc(b.name) + '">استرجاع</button></td></tr>';
+    });
+    h += '</tbody></table></div>';
+  } else {
+    h += '<div class="sub" style="margin-top:8px">مفيش نسخ احتياطية في المجلد ده لحد دلوقتي.</div>';
+  }
+  h += '</div>';
+
+  h += '<div class="card">' +
+      '<div class="list-row"><div class="g"><b>التشغيل مع ويندوز</b><span>السيرفر بيقوم لوحده مع الجهاز</span></div>' +
+        '<button class="btn sm ' + (SRVPG.auto ? 'primary' : '') + '" data-act="srvAutostart">' + (SRVPG.auto ? 'شغال — إيقاف' : 'متوقف — تشغيل') + '</button></div>' +
+      '<div class="btn-row">' +
+        '<button class="btn sm" data-act="srvCheckUpdate">تحقق من تحديث</button>' +
+        '<button class="btn sm ghost" data-act="srvFirewall">السماح في الفايروول</button>' +
+        '<button class="btn sm ghost" data-act="srvResetDev">إعادة تعيين كلمة سر المطور</button>' +
+      '</div>' +
+      (SRVPG.msg ? '<div class="note ' + (SRVPG.bad ? 'warn' : '') + '" style="margin-top:10px">' + esc(SRVPG.msg) + '</div>' : '') +
+    '</div>';
+  return h;
+};
+SCREENS.srvpageAfter = function () {
+  srvPageLoad();
+  try { if (SRVPG.timer) clearInterval(SRVPG.timer); } catch (e) {}
+  SRVPG.timer = setInterval(function () {
+    if (S.route !== 'srvpage') { try { clearInterval(SRVPG.timer); } catch (e) {} SRVPG.timer = null; return; }
+    srvPageLoad();
+  }, 5000);
+};
+
+ACT.srvBackupNow = function () {
+  var b = srvBridge(); if (!b) return;
+  b.backupNow().then(function (r) {
+    if (r && r.ok) { toast('اتعملت نسخة: ' + r.name, 'ok'); SRVPG.msg = 'اتعملت نسخة احتياطية: ' + r.name; SRVPG.bad = false; }
+    else { toast('فشل النسخ: ' + ((r && r.error) || ''), 'bad'); SRVPG.msg = 'فشل النسخ: ' + ((r && r.error) || ''); SRVPG.bad = true; }
+    srvPageLoad();
+  });
+};
+ACT.srvPickDir = function () {
+  var b = srvBridge(); if (!b) return;
+  b.pickDir().then(function (r) {
+    if (r && r.ok) { toast('مجلد النسخ: ' + r.dir, 'ok'); SRVPG.msg = 'مجلد النسخ الاحتياطي: ' + r.dir; SRVPG.bad = false; }
+    srvPageLoad();
+  });
+};
+ACT.srvOpenData = function () { var b = srvBridge(); if (b) b.openData(); };
+ACT.srvRestore = function (el) {
+  var b = srvBridge(); if (!b) return;
+  var name = el.getAttribute('data-name') || '';
+  confirmBox('استرجاع نسخة احتياطية', 'استرجاع النسخة دي هيستبدل البيانات الحالية بكل اللي فيها.<br><b>' + esc(name) + '</b>', 'استرجاع', function () {
+    b.restore(name).then(function (r) {
+      if (r && r.ok) { toast('تم الاسترجاع — النسخة ' + r.version, 'ok'); SRVPG.msg = 'تم الاسترجاع — نسخة البيانات رقم ' + r.version; SRVPG.bad = false; }
+      else { toast('فشل الاسترجاع: ' + ((r && r.error) || ''), 'bad'); SRVPG.msg = 'فشل الاسترجاع: ' + ((r && r.error) || ''); SRVPG.bad = true; }
+      srvPageLoad();
+    });
+  }, true);
+};
+ACT.srvAutostart = function () {
+  var b = srvBridge(); if (!b || !b.setAutostart) return;
+  var want = !SRVPG.auto;
+  b.setAutostart(want).then(function (r) {
+    SRVPG.auto = !!(r && r.on);
+    toast(SRVPG.auto ? 'السيرفر هيقوم مع ويندوز' : 'اتوقف التشغيل التلقائي', 'ok');
+    SRVPG.msg = SRVPG.auto ? 'التشغيل مع ويندوز شغال' : 'التشغيل مع ويندوز متوقف';
+    SRVPG.bad = false;
+    render();
+  });
+};
+ACT.srvFirewall = function () {
+  var b = srvBridge(); if (!b) return;
+  b.firewall().then(function (r) {
+    SRVPG.msg = (r && r.ok) ? (r.note || 'تم') : ('فشل: ' + ((r && r.error) || ''));
+    SRVPG.bad = !(r && r.ok);
+    render();
+  });
+};
+/* 1.0.9: إعادة تعيين كلمة سر المطور من جوه البرنامج — تظهر مرة واحدة على الشاشة */
+ACT.srvResetDev = function () {
+  var b = srvBridge(); if (!b) return;
+  confirmBox('إعادة تعيين كلمة سر المطور', 'هتطلع كلمة سر جديدة لحساب gama على الشاشة دي مرة واحدة بس.', 'إعادة التعيين', function () {
+    b.resetDevPassword().then(function (r) {
+      if (!r || !r.ok) { toast('فشل: ' + ((r && r.error) || ''), 'bad'); SRVPG.msg = 'فشل: ' + ((r && r.error) || ''); SRVPG.bad = true; render(); return; }
+      openModal({
+        title: 'كلمة سر المطور الجديدة — تظهر مرة واحدة',
+        body: '<div class="sub">انسخها وسجّلها دلوقتي. مش هتظهر تاني، والبرنامج مش بيحفظها كنص.</div>' +
+              '<div style="direction:ltr;text-align:center;font-size:26px;font-weight:800;letter-spacing:2px;background:#e8f5f1;border-radius:12px;padding:14px;margin:10px 0">' + esc(r.password) + '</div>' +
+              '<div class="sub">المستخدم: gama · غيّرها بعد أول دخول من صفحة المطور.</div>',
+        actions: '<button class="btn primary" data-act="modalClose">تمام</button>'
+      });
+      SRVPG.msg = 'اتعملت كلمة سر جديدة لحساب gama.'; SRVPG.bad = false; render();
+    });
+  }, true);
+};
+ACT.srvCheckUpdate = function () {
+  var b = srvBridge(); if (!b) return;
+  SRVPG.msg = 'بيفحص التحديثات…'; SRVPG.bad = false; render();
+  b.checkUpdate().then(function (r) {
+    if (!r || !r.ok) { SRVPG.msg = 'تعذّر الفحص: ' + ((r && r.error) || ''); SRVPG.bad = true; return render(); }
+    if (!r.newer) { SRVPG.msg = 'إنت على آخر إصدار (' + r.current + ')'; SRVPG.bad = false; return render(); }
+    if (!r.url) { SRVPG.msg = 'فيه إصدار أحدث (' + r.latest + ') بس مفيش ملف تثبيت في الإصدار'; SRVPG.bad = true; return render(); }
+    confirmBox('تحديث البرنامج', 'فيه إصدار أحدث <b>' + esc(r.latest) + '</b> بحجم ' + Math.round((r.size || 0) / 1024) + ' كيلو.<br>هيتعمل نسخة احتياطية الأول وبعدين يتثبّت.', 'تحديث', function () {
+      SRVPG.msg = 'بينزّل التحديث…'; render();
+      b.runUpdate(r.url).then(function (u) {
+        SRVPG.msg = (u && u.ok) ? (u.note || 'بيتثبّت') : ('فشل التحديث: ' + ((u && u.error) || ''));
+        SRVPG.bad = !(u && u.ok);
+        render();
+      });
+    });
   });
 };
 
@@ -10801,6 +11120,11 @@ function topNavHTML(){
     }
     h += '</div>';
   });
+  /* 1.0.9: تبويب «السيرفر» — على جهاز السيرفر بس (نافذة الإلكترون)، للمدير والمطور */
+  if (typeof srvPageOK === 'function' && srvPageOK()){
+    h += '<div class="awgt-wrap"><a class="awgt' + (S.route === 'srvpage' ? ' on' : '') + '" href="#/srvpage">' +
+         '<span class="tni">' + icon('box', 15) + '</span>السيرفر</a></div>';
+  }
   h += '</div>';
   return h;
 }
@@ -10828,6 +11152,7 @@ function headerHTML(){
       '<span class="sp"></span>' +
       '<span class="u">' + esc(who) + '</span>' +
       '<span class="sp"></span>' +
+      (S.user ? '<button class="ic" data-act="myPass" title="تغيير كلمة السر">' + icon('lock', 16) + '</button>' : '') +
       '<button class="ic" data-act="go" data-route="settings" title="الإعدادات">' + icon('gear', 17) + '</button>' +
       (S.user ? '<button class="ic hdr-exit" data-act="logout" title="خروج">' + icon('logout', 15) + '<span>خروج</span></button>' : '') +
     '</div>';

@@ -232,6 +232,77 @@ function srvAuthHeaders(extra){
 }
 function srvSetToken(t){ SRV.token = String(t || ''); try { localStorage.setItem('awg_srv_token', SRV.token); } catch(e){} }
 function srvLogout(){ srvSetToken(''); SRV.needLogin = true; S.user = null; try { renderLogin(); } catch(e){} }
+/* 2.1.76: تغيير كلمة السر في وضع السيرفر — قراءة ثم كتابة بنسخة صحيحة،
+   إعادة محاولة عند التعارض، وتأكيد إن الهاش اتخزن فعلًا على السيرفر. */
+function srvWritePassword(name, hash){
+  var nm = String(name || '').trim().toLowerCase();
+  var attempt = function(tries){
+    return fetch(SRV.base + '/api/state', { cache: 'no-store', headers: srvAuthHeaders() })
+      .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(st){
+        var data = st.data || {};
+        var dbs = data.dbs || {};
+        var key = data.cur || Object.keys(dbs)[0];
+        var tbl = (dbs[key] && dbs[key].tables) || {};
+        var sg = tbl.signup || [];
+        var row = sg.filter(function(x){ return String(x.user_name || '').trim().toLowerCase() === nm; })[0];
+        if (!row) throw new Error('المستخدم مش موجود على السيرفر');
+        row.user_password = hash;
+        row.fail_count = '0'; row.lock_until = '0';
+        var ad = (tbl.app_data || [])[0]; if (ad) ad.gama_default_pw = '0';
+        return fetch(SRV.base + '/api/state', { method: 'POST', cache: 'no-store',
+            headers: srvAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ version: st.version, data: data }) })
+          .then(function(r){ return r.json().then(function(j){ j.__status = r.status; return j; }); })
+          .then(function(j){
+            if (j.__status === 409 && tries > 0) return attempt(tries - 1);
+            if (j.__status === 403) throw new Error(j.error || 'مش من صلاحيتك');
+            if (j.__status !== 200) throw new Error(j.error || ('HTTP ' + j.__status));
+            return fetch(SRV.base + '/api/state', { cache: 'no-store', headers: srvAuthHeaders() })
+              .then(function(r){ return r.json(); })
+              .then(function(st2){
+                var d2 = st2.data || {}, k2 = d2.cur || Object.keys(d2.dbs)[0];
+                var sg2 = ((d2.dbs[k2] || {}).tables || {}).signup || [];
+                var r2 = sg2.filter(function(x){ return String(x.user_name || '').trim().toLowerCase() === nm; })[0];
+                if (!r2 || String(r2.user_password) !== String(hash)) throw new Error('التغيير مااتحفظش على السيرفر');
+                SRV.ver = st2.version;
+                srvApply(d2);
+                return { ok: true, version: st2.version };
+              });
+          });
+      })
+      .catch(function(e){ return { ok: false, error: String((e && e.message) || e) }; });
+  };
+  return attempt(2);
+}
+/* مسار واحد لكل تغيير كلمة سر: سيرفر أو محلي */
+function savePasswordHash(userName, hash, plain, oldPlain){
+  if (typeof SRV !== 'undefined' && SRV.on){
+    var me = String((S.user && S.user.username) || '').toLowerCase();
+    var target = String(userName || '').toLowerCase();
+    /* 1.0.9: المستخدم بيغيّر كلمته بنفسه → مسار السيرفر المخصص (مسموح لأي مستخدم مسجّل)،
+       مش كتابة الحالة المركزية اللي للمدير بس */
+    if (target === me && plain && typeof srvSelfPassword === 'function') return srvSelfPassword(plain, oldPlain || '');
+    if (typeof srvWritePassword === 'function') return srvWritePassword(userName, hash);
+  }
+  return Promise.resolve({ ok: true, local: true });
+}
+/* تغيير المستخدم لكلمة سره على السيرفر: /api/password — بيرجّع توكن جديد فالدخول مايقعش */
+function srvSelfPassword(plain, oldPlain){
+  return fetch(SRV.base + '/api/password', { method: 'POST', cache: 'no-store',
+      headers: srvAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ pass: String(plain || ''), old: String(oldPlain || '') }) })
+    .then(function(r){ return r.json().then(function(j){ j.__status = r.status; return j; }); })
+    .then(function(j){
+      if (j.__status !== 200) return { ok: false, error: j.error || 'تعذّر تغيير كلمة السر' };
+      if (j.token) srvSetToken(j.token);
+      SRV.ver = j.version || 0;
+      if (j.data) srvApply(j.data);
+      return { ok: true, self: true };
+    })
+    .catch(function(){ return { ok: false, error: 'السيرفر مش شغال' }; });
+}
+
 /* دخول على السيرفر: السيرفر هو اللي بيتحقق وبيطلع توكن */
 function srvLogin(user, pass){
   return fetch(SRV.base + '/api/login', { method: 'POST', cache: 'no-store',

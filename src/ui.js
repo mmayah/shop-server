@@ -17,7 +17,8 @@ var ROUTES = {
   held:      {title:'الفواتير المعلقة', ico:'pause', perm:'s_pos'},
   settings:  {title:'الإعدادات',    ico:'gear', perm:'s_withdrawn'},
   invoice:   {title:'فاتورة',       ico:'receipt', perm:'s_invoices'},
-  dev:       {title:'صفحة المطور',  ico:'gear', perm:null}
+  dev:       {title:'صفحة المطور',  ico:'gear', perm:null},
+  srvpage:   {title:'السيرفر',      ico:'box', perm:null}
 };
 var NAV_ORDER = ['pos','invoices','items','stats','more'];
 var MORE_ORDER = ['stock','returns','purchases','expenses','customers','held','settings'];

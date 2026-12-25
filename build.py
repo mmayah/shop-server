@@ -6,7 +6,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, 'src')
 DIST = os.path.join(ROOT, 'dist')
 
-JS_ORDER = ['core.js', 'guard.js', 'ui.js', 'screens1.js', 'screens2.js', 'screens3.js', 'screens4.js', 'xlsx.js', 'sqlite.js', 'sqlitemirror.js', 'admin.js', 'awg.js', 'quotes.js']
+JS_ORDER = ['core.js', 'guard.js', 'ui.js', 'screens1.js', 'screens2.js', 'screens3.js', 'screens4.js', 'xlsx.js', 'sqlite.js', 'sqlitemirror.js', 'admin.js', 'srvpage.js', 'awg.js', 'quotes.js']
 
 def fonts_css():
     import base64
