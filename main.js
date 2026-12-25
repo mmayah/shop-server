@@ -168,7 +168,10 @@ ipcMain.handle('srv:checkUpdate', async function () {
     const rel = await ghJson('/repos/' + REPO + '/releases/latest');
     const tag = String(rel.tag_name || '');
     const latest = tag.replace(/^shop-server-v/, '');
-    const asset = (rel.assets || []).filter(function (a) { return /Setup-.*\.exe$/i.test(a.name); })[0];
+    /* ملف التحديث الصغير أولاً — بيستبدل البرنامج بس وبيحافظ على البيانات */
+    const exes = (rel.assets || []).filter(function (a) { return /\.exe$/i.test(a.name); });
+    const asset = exes.filter(function (a) { return /Update/i.test(a.name); })[0]
+      || exes.filter(function (a) { return /Setup/i.test(a.name); })[0] || exes[0];
     const newer = latest && latest !== APP_VERSION && latest.localeCompare(APP_VERSION, undefined, { numeric: true }) > 0;
     return { ok: true, current: APP_VERSION, latest: latest, newer: !!newer, url: asset ? asset.browser_download_url : '', page: rel.html_url || '' };
   } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
@@ -189,6 +192,7 @@ ipcMain.handle('srv:runUpdate', async function (_e, url) {
     }).on('error', function (e) { resolve({ ok: false, error: String(e.message || e) }); });
     function launch() {
       try {
+        try { doBackup('hourly'); } catch (e) {}   /* نسخة احتياطية قبل أي تطبيق */
         spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref();
         resolve({ ok: true, note: 'التحديث بيتركّب في الخلفية. البرنامج هيقفل ويفتح لوحده.' });
         setTimeout(function () { app.isQuitting = true; app.quit(); }, 2500);

@@ -37,6 +37,25 @@ jobs:
           npx electron-builder --win --x64 --publish never
           ls -l dist
 
+      - name: Build small updater (replaces app.asar only)
+        run: |
+          mkdir -p updater/payload
+          cp dist/win-unpacked/resources/app.asar updater/payload/app.asar
+          echo "app.asar bytes: $(stat -c%s updater/payload/app.asar)"
+          sed -i "s/__VER__/${{ steps.ver.outputs.v }}/g" updater/server-updater.nsi
+          MK=""
+          for c in "/c/Program Files (x86)/NSIS/makensis.exe" "/c/Program Files/NSIS/makensis.exe" "/c/ProgramData/chocolatey/bin/makensis.exe"; do
+            if [ -f "$c" ]; then MK="$c"; break; fi
+          done
+          if [ -z "$MK" ]; then
+            choco install nsis -y --no-progress
+            for c in "/c/Program Files (x86)/NSIS/makensis.exe" "/c/Program Files/NSIS/makensis.exe"; do
+              if [ -f "$c" ]; then MK="$c"; break; fi
+            done
+          fi
+          "$MK" updater/server-updater.nsi
+          ls -l updater/GAMA-SOLUTIONS-Server-Update-*.exe
+
       - name: Proof on Windows - install, run server, two clients, conflict, backup
         shell: pwsh
         run: |
@@ -129,4 +148,5 @@ jobs:
             التثبيت: شغّل `GAMA-SOLUTIONS-Server-Setup-<ver>.exe` (بدون أدمن) → السيرفر يفتح لوحده مع ويندوز.
           files: |
             dist/GAMA-SOLUTIONS-Server-Setup-${{ steps.ver.outputs.v }}.exe
+            updater/GAMA-SOLUTIONS-Server-Update-${{ steps.ver.outputs.v }}.exe
             server-window-shot.png
