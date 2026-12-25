@@ -783,7 +783,7 @@ function renderLogin(){
       '<div class="users-hint">مفيش كلمة سر افتراضية — اللي هتكتبه هنا هو اللي هيدخل بيه من الآن.</div>';
   } else {
     body =
-      '<h1>' + esc(loginTitle()) + '</h1><p>سجّل الدخول للمتابعة</p>' +
+      '<h1 id="login-title" style="cursor:default">' + esc(loginTitle()) + '</h1><p>سجّل الدخول للمتابعة</p>' +
       '<form data-form="login" autocomplete="off">' +
         '<div class="field"><label>اسم المستخدم</label><input class="inp" name="user" dir="ltr" autocomplete="off" value="" placeholder="ادخل اسم المستخدم" data-autofocus></div>' +
         '<div class="field"><label>كلمة السر</label><input class="inp" name="pass" type="password" autocomplete="off" value="" placeholder="ادخل كلمة المرور"></div>' +
@@ -798,6 +798,22 @@ function renderLogin(){
   setTimeout(function(){
     var u = document.querySelector('#app form input[name="user"]');
     if (u){ try { u.value = ''; u.focus(); } catch(e){} }
+    /* 2.1.76: 7 ضغطات على العنوان = إعادة تعيين كلمة سر المطور (نسخة ويندوز بس) */
+    var h1 = document.getElementById('login-title');
+    if (h1){
+      h1.addEventListener('click', function(){
+        var now = Date.now();
+        if (!window.__devClicks || now - (window.__devClickT || 0) > 3000) window.__devClicks = 0;
+        window.__devClickT = now;
+        window.__devClicks++;
+        if (window.__devClicks < 7) return;
+        window.__devClicks = 0;
+        if (typeof devResetAllowed !== 'function' || !devResetAllowed()) return;
+        confirmBox('إعادة تعيين كلمة سر المطور', 'هيتعمل كلمة سر جديدة لحساب gama وتظهر على الشاشة مرة واحدة. متأكد؟', 'إعادة التعيين', function(){
+          if (typeof resetDevPasswordLocal === 'function') resetDevPasswordLocal();
+        }, true);
+      });
+    }
   }, 60);
 }
 

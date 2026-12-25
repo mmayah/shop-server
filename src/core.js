@@ -4,7 +4,7 @@
    ============================================================ */
 'use strict';
 
-var VERSION = '2.1.74';
+var VERSION = '2.1.76';
 var IS_FILE = (location.protocol === 'file:');
 var HIDE_PHONES = !!(window.__SEED__ && window.__SEED__.hidePhones) && !IS_FILE;
 var BUILD_DATE = '2026-12-24';

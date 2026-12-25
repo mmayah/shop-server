@@ -599,6 +599,8 @@ var IMP_KEY_ROWS = [
   ['مشتريات', 'items_purchases'], ['فواتير معلقة', 'suspesion'], ['سندات قبض', 'recipts']
 ];
 var IMP_CFG_TABLES = ['info', 'app_data'];
+/* 2.1.76: المستخدمون والصلاحيات وإعدادات البرنامج مابيتستبدلوش بالملف المستورد */
+var IMP_KEEP_TABLES = ['signup', 'permissions', 'app_data'];
 function impMode(){ var m = S.ui.impMode; return (m === 'append' || m === 'newdb') ? m : 'replace'; }
 function impModeText(m){
   if (m === 'append') return 'إضافة للموجود';
@@ -808,6 +810,94 @@ ACT.impRun = function(){
 };
 ACT.impReplace = function(){ S.ui.impMode = 'replace'; ACT.impRun(); };
 ACT.impNew = function(){ S.ui.impMode = 'newdb'; ACT.impRun(); };
+/* 2.1.76: دمج مستخدمي الملف مع الموجودين:
+   - الاسم الموجود عندنا بيفضل بكلمة سرّه (مش بنستبدله بكلمة الملف).
+   - أي مستخدم جديد في الملف بيتضاف، وبياخد صلاحية بيع بس لحد ما المدير يظبطها. */
+function mergeImportedUsers(d, rows){
+  d.tables.signup = d.tables.signup || [];
+  d.tables.permissions = d.tables.permissions || [];
+  var have = {}, ids = {};
+  d.tables.signup.forEach(function(r){ have[String(r.user_name || '').trim().toLowerCase()] = 1; if (r.id != null) ids[String(r.id)] = 1; });
+  d.tables.permissions.forEach(function(r){ if (r && r.name) have['perm:' + String(r.name)] = 1; });
+  var added = 0, dups = 0;
+  (rows || []).forEach(function(r){
+    var nm = String((r && r.user_name) || '').trim();
+    if (!nm) return;
+    var key = nm.toLowerCase();
+    if (have[key]){ dups++; return; }
+    var c = {}; for (var k in r) if (Object.prototype.hasOwnProperty.call(r, k)) c[k] = r[k];
+    if (c.id == null || ids[String(c.id)]) c.id = uid('signup');
+    ids[String(c.id)] = 1;
+    d.tables.signup.push(c);
+    have[key] = 1;
+    added++;
+    if (!have['perm:' + nm]) d.tables.permissions.push(row('permissions', { name: nm, admin: '0', make_order: '1' }));
+  });
+  return { added: added, dups: dups };
+}
+/* 2.1.75: بعد أي استيراد — لو مفيش حساب gama بكلمة سر، بيتعمل بكلمة عشوائية
+   وتظهر على الشاشة مرة واحدة في كارت واضح (بدل ما الحساب يتقفل على المستخدم). */
+function afterImportDevAccess(d){
+  var sg = (d.tables && d.tables.signup) || [];
+  var g = sg.filter(function(r){ return String(r.user_name || '').trim().toLowerCase() === 'gama'; })[0];
+  var hasAnyPass = sg.some(function(r){ return String(r.user_password == null ? '' : r.user_password) !== ''; });
+  var known = g && String(g.user_password == null ? '' : g.user_password) !== '';
+  if (known) return;                       /* الملف فيه حساب مطور بكلمة سر — بنسيبه زي ما هو */
+  var pw = 'gama-' + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 6);
+  if (!g){
+    g = row('signup', { id: uid('signup'), user_name: 'gama', first_name: 'المدير', last_name: '', Phone: '', user_password: '' });
+    sg.push(g);
+    d.tables.signup = sg;
+  }
+  g.user_name = 'gama'; g.active = '1'; g.fail_count = '0'; g.lock_until = '0';
+  try { var ad = (d.tables.app_data || [])[0]; if (ad) ad.gama_default_pw = '0'; } catch(e){}
+  pwMake(pw).then(function(h){ g.user_password = h; save(); });
+  showDevPasswordCard(pw, hasAnyPass);
+}
+/* كارت واحد لكلمة سر المطور — بيستخدمه الاستيراد وزرار شاشة الدخول */
+function showDevPasswordCard(pw, hasAnyPass){
+  openModal({
+    title: 'كلمة سر حساب المطور الجديدة',
+    body: '<div class="note warn">اتعملت كلمة سر جديدة لحساب المطور <b>gama</b>.</div>' +
+      '<div style="font-size:26px;font-weight:800;direction:ltr;text-align:center;background:#e8f5f1;border-radius:12px;padding:14px;margin:10px 0;letter-spacing:2px" id="devpw-box">' + esc(pw) + '</div>' +
+      '<div class="tsub">المستخدم: <b>gama</b> · الكلمة دي هتظهر مرة واحدة بس — انسخها واحفظها في مكان آمن، وغيّرها بعد أول دخول.</div>' +
+      (hasAnyPass ? '<div class="tsub" style="margin-top:6px">مستخدمينك الحاليين موجودين زي ما هما — ادخل بأي واحد فيهم أو بـgama.</div>' : ''),
+    actions: '<button class="btn" data-act="modalClose">تمام</button><button class="btn primary" data-act="copyDevPw" data-v="' + esc(pw) + '">انسخ كلمة السر</button>'
+  });
+}
+/* 2.1.76: إعادة تعيين كلمة سر المطور من شاشة الدخول — نسخة ويندوز المثبتة بس
+   (مقفولة في نسخة السيرفر/المتصفح: هناك نافذة السيرفر اللي بتعمل ده). */
+function devResetAllowed(){
+  try {
+    if (typeof SRV !== 'undefined' && SRV.on) return false;      /* نسخة السيرفر */
+    if (!(typeof IS_FILE !== 'undefined' && IS_FILE)) return false; /* المتصفح */
+    return true;
+  } catch(e){ return false; }
+}
+function resetDevPasswordLocal(){
+  if (!devResetAllowed()) return;
+  var d = cur();
+  d.tables.signup = d.tables.signup || [];
+  var sg = d.tables.signup;
+  var g = sg.filter(function(r){ return String(r.user_name || '').trim().toLowerCase() === 'gama'; })[0];
+  var pw = 'gama-' + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 6);
+  if (!g){ g = row('signup', { id: uid('signup'), user_name: 'gama', first_name: 'المدير', last_name: '', Phone: '', user_password: '' }); sg.push(g); }
+  g.user_name = 'gama'; g.active = '1'; g.fail_count = '0'; g.lock_until = '0';
+  try { var ad = (T('app_data') || [])[0]; if (ad) ad.gama_default_pw = '0'; } catch(e){}
+  pwMake(pw).then(function(h){
+    g.user_password = h;
+    save();
+    showDevPasswordCard(pw, true);
+  });
+}
+ACT.copyDevPw = function(d){
+  var v = String((d && d.v) || '');
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v);
+    else { var t = document.createElement('textarea'); t.value = v; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+    toast('اتنسخت — احفظها في مكان آمن', 'ok');
+  } catch(e){ toast('انسخها بإيدك: ' + v, 'warn'); }
+};
 function impApply(mode){
   var p = S.ui.parsed; if (!p) return;
   var bk = (mode === 'newdb') ? '' : autoBackup();
@@ -823,7 +913,11 @@ function impApply(mode){
   var stat = { mode: mode, file: S.ui.parsedName || '', at: nowISO(), rows: [], failed: [], skipped: [], unknown: [] };
   var names = Object.keys(p.tables);
   if (mode === 'replace'){
+    var __keep = {};
+    IMP_KEEP_TABLES.forEach(function(k){ __keep[k] = (d.tables && d.tables[k]) ? d.tables[k] : []; });
     d.tables = {}; d.schemas = p.schemas || {};
+    IMP_KEEP_TABLES.forEach(function(k){ d.tables[k] = __keep[k]; });
+    names = names.filter(function(n){ return IMP_KEEP_TABLES.indexOf(n) < 0; });
   }
   names.forEach(function(name){
     var rows = p.tables[name] || [];
@@ -860,6 +954,15 @@ function impApply(mode){
     }
     stat.rows.push(rec);
   });
+  /* 2.1.76: مستخدمو الملف بيتضافوا من غير ما يمسحوا الموجود — والاسم الموجود عندنا بيفضل بكلمته */
+  if (mode === 'replace'){
+    try {
+      var __m = mergeImportedUsers(d, p.tables.signup || []);
+      stat.rows.push({ name: 'signup', before: (d.tables.signup || []).length - __m.added, imported: (p.tables.signup || []).length,
+        after: (d.tables.signup || []).length, status: 'مدموج',
+        note: __m.added + ' مستخدم جديد من الملف · ' + __m.dups + ' اسم موجود عندك بيفضل بكلمته' });
+    } catch(e){}
+  }
   /* كل جداول البرنامج موجودة بعد الاستيراد (حتى لو الملف مفيهوش الجدول) */
   APP_TABLES.forEach(function(k){ if (!d.tables[k]) d.tables[k] = []; });
   var info = (p.tables.info || [])[0] || {};
@@ -874,6 +977,8 @@ function impApply(mode){
   try { __supBuilt = buildSupplierAccountsFromPurchases(d); } catch(e){}
   impResetUI();
   if (__supBuilt) toast('اتحسبت أرصدة ' + __supBuilt + ' مورد من فواتير الشراء المستوردة', 'ok');
+  /* 2.1.75: الاستيراد ميسيبش النظام من غير حساب مطور معروف */
+  try { afterImportDevAccess(d); } catch(e){}
   if (typeof integrityRefresh === 'function') integrityRefresh('استيراد بيانات');
   save();
   if (typeof flushSave === 'function') flushSave();
