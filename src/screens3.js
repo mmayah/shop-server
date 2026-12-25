@@ -227,7 +227,7 @@ function settingsBody(){
 
   h += '<div class="card"><div class="card-h"><h2>عن البرنامج</h2></div>' +
     '<div class="list-row"><div class="g"><b>النسخة</b><span>' + VERSION + ' — ' + fmtDate(BUILD_DATE) + '</span></div></div>' +
-    '<div class="list-row"><div class="g"><b>التخزين</b><span>' + (S.storage === 'idb' ? 'IndexedDB (آمن داخل الجهاز)' : S.storage === 'ls' ? 'localStorage' : 'الذاكرة فقط — نزّل نسخة احتياطية') + '</span></div></div>' +
+    '<div class="list-row"><div class="g"><b>التخزين</b><span>' + (S.storage === 'srv' ? 'على السيرفر (جهاز الكاشير)' : S.storage === 'idb' ? 'IndexedDB (آمن داخل الجهاز)' : S.storage === 'ls' ? 'localStorage' : 'الذاكرة فقط — نزّل نسخة احتياطية') + '</span></div></div>' +
     '<div class="list-row"><div class="g"><b>يعمل أوفلاين</b><span>من غير إنترنت ومن غير XAMPP أو MySQL</span></div></div>' +
     '<div class="btn-row" style="margin-top:10px"><button class="btn" data-act="wipeDemo">مسح البيانات التجريبية</button></div>' +
   '</div>';
@@ -1203,13 +1203,20 @@ function boot(){
     render();
   } catch(e){ console.error(e); }
 
-  idbOpen().then(function(db){
+  (SRV.on ? Promise.resolve(null).then(function(){
+      S.storage = 'srv';
+      return srvGet().then(function(st){
+        if (st) return st;
+        return srvBootstrap().then(function(ok){ return ok ? srvGet() : null; });
+      });
+    })
+          : idbOpen().then(function(db){
     _idb = db; S.storage = 'idb';
     return loadState();
   }).catch(function(){
     S.storage = 'ls';
     return loadState();
-  }).then(function(st){
+  })).then(function(st){
     if (st && st.dbs && Object.keys(st.dbs).length){
       S.dbs = st.dbs;
       S.cur = st.cur && st.dbs[st.cur] ? st.cur : Object.keys(st.dbs)[0];
@@ -1244,6 +1251,7 @@ function boot(){
       /* لو البرنامج نفسه عدّل البيانات (ترحيل) نحدّث البصمة قبل الفحص — مفيش تنبيه كاذب */
       if (__selfChanged && typeof integrityRefresh === 'function') integrityRefresh('ترحيل');
       if (typeof integrityStart === 'function') integrityStart();
+      if (typeof srvPoll === 'function') srvPoll();
     } else {
       save();
     }
@@ -1255,6 +1263,17 @@ function boot(){
 FORMS.login = function(f){
   var u = f.elements.user.value.trim();
   var p = f.elements.pass.value;
+  /* نسخة السيرفر: السيرفر هو اللي بيتحقق من المستخدم وبيرجّع توكن + البيانات */
+  if (typeof SRV !== 'undefined' && SRV.on){
+    return srvLogin(u, p).then(function(r){
+      if (!r.ok) return toast(r.error || 'اسم المستخدم أو كلمة السر غلط', 'bad');
+      S.user = { username: r.user, perms: permsOf(r.user) };
+      S.loginRequired = true;
+      try { auditAdd('دخول', 'user', r.user, '', '', ''); } catch(e){}
+      save(); render(); toast('أهلاً ' + r.user, 'ok');
+      try { if (typeof srvPoll === 'function') srvPoll(); } catch(e){}
+    });
+  }
   var users = T('signup');
   var cand = users.filter(function(x){ return String(x.user_name).trim() === u; })[0];
   if (!cand) return toast('اسم المستخدم أو كلمة السر غلط', 'bad');

@@ -101,8 +101,18 @@ jobs:
           $lan = ($st.addresses | ForEach-Object { $_.address } | Select-Object -First 1)
           $base = "http://$lan`:$($st.port)"
           "clients base: " + $base
-          $hA = @{ 'X-Client-Id' = 'device-A' }
-          $hB = @{ 'X-Client-Id' = 'device-B' }
+          # أول تشغيل: السيرفر فاضي — الواجهة بتهيّئه، وهنا بنعمل نفس الحاجة ببيانات البداية
+          try { Invoke-WebRequest -Uri "$base/api/bootstrap" -Method POST -Body '{"data":null}' -ContentType 'application/json' -UseBasicParsing -TimeoutSec 10 | Out-Null } catch {}
+          $loginBody = @{ user = 'gama'; pass = 'mm' } | ConvertTo-Json
+          $lg = Invoke-WebRequest -Uri "$base/api/login" -Method POST -Body $loginBody -ContentType 'application/json' -UseBasicParsing
+          "login status: " + $lg.StatusCode
+          $token = ($lg.Content | ConvertFrom-Json).token
+          if (-not $token) { throw 'no token from /api/login' }
+          "token length: " + $token.Length
+          try { Invoke-WebRequest -Uri "$base/api/state" -UseBasicParsing -TimeoutSec 5 | Out-Null; "no-token request (unexpected 200)" }
+          catch { "no-token request status: " + [int]$_.Exception.Response.StatusCode }
+          $hA = @{ 'X-Client-Id' = 'device-A'; 'Authorization' = "Bearer $token" }
+          $hB = @{ 'X-Client-Id' = 'device-B'; 'Authorization' = "Bearer $token" }
           $s0 = (Invoke-WebRequest -Uri "$base/api/state" -UseBasicParsing -Headers $hA).Content | ConvertFrom-Json
           $s0.version | ForEach-Object { "start version: $_" }
           $payload = @{ version = $s0.version; data = $s0.data } | ConvertTo-Json -Depth 100 -Compress
@@ -122,9 +132,9 @@ jobs:
           if (Test-Path $dataFile) { "data file bytes: " + (Get-Item $dataFile).Length } else { throw 'data file missing' }
 
           # 4) النسخة الاحتياطية
-          $bk = Invoke-WebRequest -Uri "$base/api/backup" -Method POST -Body '{}' -ContentType 'application/json' -UseBasicParsing
+          $bk = Invoke-WebRequest -Uri "$base/api/backup" -Method POST -Body '{}' -ContentType 'application/json' -Headers $hA -UseBasicParsing
           "backup: " + $bk.Content
-          $lst = (Invoke-WebRequest -Uri "$base/api/backups" -UseBasicParsing).Content | ConvertFrom-Json
+          $lst = (Invoke-WebRequest -Uri "$base/api/backups" -UseBasicParsing -Headers $hA).Content | ConvertFrom-Json
           "backups count: " + ($lst.list | Measure-Object).Count
 
           # 5) التشغيل التلقائي مع ويندوز

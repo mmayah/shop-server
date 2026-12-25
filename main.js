@@ -173,7 +173,8 @@ ipcMain.handle('srv:checkUpdate', async function () {
     const asset = exes.filter(function (a) { return /Update/i.test(a.name); })[0]
       || exes.filter(function (a) { return /Setup/i.test(a.name); })[0] || exes[0];
     const newer = latest && latest !== APP_VERSION && latest.localeCompare(APP_VERSION, undefined, { numeric: true }) > 0;
-    return { ok: true, current: APP_VERSION, latest: latest, newer: !!newer, url: asset ? asset.browser_download_url : '', page: rel.html_url || '' };
+    global.__updDigest = asset ? String(asset.digest || '') : '';
+    return { ok: true, current: APP_VERSION, latest: latest, newer: !!newer, size: asset ? asset.size : 0, digest: asset ? String(asset.digest || '') : '', url: asset ? asset.browser_download_url : '', page: rel.html_url || '' };
   } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
 });
 
@@ -192,6 +193,18 @@ ipcMain.handle('srv:runUpdate', async function (_e, url) {
     }).on('error', function (e) { resolve({ ok: false, error: String(e.message || e) }); });
     function launch() {
       try {
+        /* التحقق من بصمة الملف قبل التثبيت — لو مش مطابقة مايتنفذش */
+        try {
+          const want = String(global.__updDigest || '').replace(/^sha256:/i, '').toLowerCase();
+          if (want) {
+            const crypto = require('crypto');
+            const got = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+            if (got !== want) {
+              resolve({ ok: false, error: 'الملف اللي نزل مش مطابق للبصمة — مااتنفذش' });
+              return;
+            }
+          }
+        } catch (e) {}
         try { doBackup('hourly'); } catch (e) {}   /* نسخة احتياطية قبل أي تطبيق */
         spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref();
         resolve({ ok: true, note: 'التحديث بيتركّب في الخلفية. البرنامج هيقفل ويفتح لوحده.' });
