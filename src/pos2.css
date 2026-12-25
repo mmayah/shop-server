@@ -1,0 +1,128 @@
+/* شاشة البيع — تقسيمة كاشير حقيقية: أصناف بأزرار كبيرة + فاتورة + إجمالي ودفع.
+   الصفحة نفسها ما بتسكرولش: السكرول جوه قايمة الأصناف وسطور الفاتورة بس. */
+/* شاشة البيع بتاخد ارتفاع الشاشة كلها من غير سكرول للصفحة */
+body.pos-open{overflow:hidden}
+/* الارتفاع بيتظبط بالقياس الفعلي للهيدر/الناف/الفوتر — مش بأرقام ثابتة.
+   مهم: من غير min-height:0 في سلسلة الـflex البانل بيتمدد وبيقطع آخر سطر. */
+body.pos-open #main{height:calc(100vh - 110px);height:calc(100dvh - 110px);overflow:hidden;padding:6px;box-sizing:border-box;min-height:0}
+body.pos-open #app{display:flex;flex-direction:column;height:calc(100vh - 10px);height:calc(100dvh - 10px);min-height:0;overflow:hidden}
+body.pos-open #app>#main{flex:1 1 auto;min-height:0}
+.awg.pos2{display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden;padding:0;box-sizing:border-box;gap:6px}
+.awg.pos2 .awg-top,.awg.pos2 .awg-srch{flex:0 0 auto}
+.awg.pos2 .pos-grid{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,470px);gap:6px;align-items:stretch}
+.awg.pos2 .pos-products{min-height:0;min-width:0;overflow:auto;background:#fff;border:1px solid #d4d4d4;border-radius:6px}
+.awg.pos2 .pos-pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;padding:6px;align-content:start}
+.ptile{display:flex;flex-direction:column;justify-content:space-between;gap:2px;height:82px;padding:6px 8px;border:1px solid #d7dbe0;
+  border-radius:8px;background:#fff;text-align:right;cursor:pointer;font-family:inherit;overflow:hidden;transition:background .12s,border-color .12s}
+.ptile:hover{background:#eef6ff;border-color:#93b4d8}
+.ptile:active{background:#dbeafe}
+.ptile .pt-n{font-size:12.5px;font-weight:700;line-height:1.25;max-height:32px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ptile .pt-b{display:flex;align-items:baseline;justify-content:space-between;gap:4px}
+.ptile .pt-p{font-size:14px;font-weight:800;color:#0f766e}
+.ptile .pt-m{font-size:11px;color:#64748b}
+.ptile .pt-c{font-size:10px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ptile.out{opacity:.55}
+.pos-empty{padding:24px;text-align:center;color:#888}
+.pos-more{grid-column:1/-1;margin:4px;padding:8px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc;cursor:pointer;font-family:inherit}
+
+.awg.pos2 .pos-cart{display:flex;flex-direction:column;min-height:0;min-width:0;background:#fff;border:1px solid #d4d4d4;border-radius:6px;overflow:hidden}
+.awg.pos2 .pos-cart .awg-scroll{flex:1 1 auto;min-height:0;overflow:auto}
+.awg.pos2 .pos-cart #awg-tot{flex:0 0 auto;padding:4px 8px;border-top:1px solid #d4d4d4;background:#fbfbfb}
+.awg.pos2 .pos-cart .awg-printon{flex:0 0 auto}
+.awg.pos2 .pos-cart .awg-prline{flex:0 0 auto;padding:3px 8px 0;font-size:11.5px;color:#475569;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.awg.pos2 .pos-cart .awg-prline b{font-weight:700;color:#334155}
+.awg.pos2 .pos-cart .awg-prline .nopr{color:#94a3b8}
+.awg.pos2 .pos-cart .awg-finbar{flex:0 0 auto;padding:4px 6px 6px}
+
+/* الإجماليات المختصرة */
+.awg-totsimple{display:flex;flex-direction:column;gap:2px}
+.awg-grandrow{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.awg-grandrow span{font-size:12.5px;color:#555}
+.awg-grandrow b{font-size:24px;font-weight:800;letter-spacing:-.5px;color:#0f172a}
+.awg-discrow{display:flex;align-items:center;gap:6px}
+.awg-discrow>span{font-size:12.5px;color:#555;min-width:52px}
+.awg-discrow .awg-num{width:96px;height:26px}
+.awg-netrow{display:flex;align-items:baseline;justify-content:space-between;gap:8px;background:#fffbe6;border:1px solid #f0e0a0;border-radius:5px;padding:2px 6px}
+.awg-netrow span{font-size:12.5px;color:#8a5a00}
+.awg-netrow b{font-size:15px;color:#a15c00}
+.awg.pos2 .awg-finish{height:44px;font-size:16px;font-weight:800}
+.awg.pos2 .awg-totbox{font-size:15px}
+
+/* أزرار صغيرة جوه بانل الفاتورة بدل الشريط العريض */
+.pos-mini{flex:0 0 auto;display:flex;gap:4px;padding:0 6px 6px}
+.pos-mini .pm{flex:1 1 0;height:32px;display:inline-flex;align-items:center;justify-content:center;gap:4px;font-family:inherit;font-size:12px;
+  border:1px solid #cbd5e1;background:#f8fafc;border-radius:6px;color:#334155;cursor:pointer}
+.pos-mini .pm:disabled{opacity:.45;cursor:default}
+.pos-mini .pm:active{background:#e2e8f0}
+.awg.pos2 .pos-cart .awg-scroll{padding-bottom:10px}
+.awg.pos2 .pos-grid{min-height:0}
+
+.awg.pos2 .awg-cart-tbl col.c-qty{width:88px}
+.awg.pos2 .awg-cart-tbl col.c-price{width:64px}
+.awg.pos2 .awg-cart-tbl col.c-line{width:82px}
+.awg.pos2 .awg-cart-tbl col.c-disc{width:56px}
+.awg.pos2 .awg-cart-tbl col.c-del{width:28px}
+.awg.pos2 .awg-cart-tbl td,.awg.pos2 .awg-cart-tbl th{padding:3px 4px;font-size:12px}
+.awg.pos2 .awg-cart-tbl .awg-num{width:100%;max-width:80px;height:24px;font-size:12px}
+.awg.pos2 .awg-cart-tbl .awg-x{width:20px;height:20px;font-size:11px}
+
+/* زرار الخروج: باسمه مش أيقونة بس */
+.awghdr .ic.hdr-exit{width:auto;min-width:64px;height:30px;display:inline-flex;align-items:center;gap:4px;padding:0 8px;font-size:12px;font-family:inherit}
+.awghdr .ic.hdr-exit span{white-space:nowrap}
+
+/* الصنف المختار بضغطة أولى (بانتظار الضغطة التانية) */
+.ptile.tap{background:#e0f2fe;border-color:#0284c7;box-shadow:0 0 0 2px #bae6fd inset}
+
+/* شاشة قصيرة (zoom عالي أو ارتفاع صغير):
+   عمودين (أصناف | فاتورة)، فوتر مضغوط في سطر واحد ثابت تحت الشاشة،
+   وهيدر/تابات/بحث أصغر عشان الفاتورة تاخد أكبر مساحة ممكنة. */
+body.pos-tiny #main{overflow:auto !important;max-height:none !important;
+  padding-bottom:calc(var(--dev-h, 34px) + 66px) !important}
+body.pos-tiny .awg.pos2{height:auto;min-height:0;overflow:visible;gap:2px}
+body.pos-tiny .awg-top{padding:2px 6px !important;gap:4px !important;min-height:0 !important}
+body.pos-tiny .awg-top .lbl{display:none}
+body.pos-tiny .awg-srch{padding:2px 6px !important;gap:4px !important}
+body.pos-tiny .awg-srch input{height:28px !important;font-size:12.5px !important}
+body.pos-tiny .awg-srch .awg-go{height:28px !important;padding:0 10px !important}
+body.pos-tiny .pos-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,44%);gap:6px;align-items:start}
+body.pos-tiny .pos-products{max-height:none;overflow:auto;margin:0}
+body.pos-tiny .pos-cart{overflow:visible;min-height:0}
+body.pos-tiny .pos-cart .awg-scroll{max-height:24vh;min-height:56px;overflow:auto}
+body.pos-tiny .pos-cart #awg-tot{padding:2px 6px;font-size:11.5px}
+body.pos-tiny .awg-prline{display:none}
+/* سطر واحد: [إتمام + الإجمالي] على اليمين · [تعليق · تسعير · حذف] على الشمال */
+body.pos-tiny .awg-finbar{position:fixed;bottom:calc(var(--dev-h, 34px) + 2px);right:8px;left:46%;
+  background:#fff;z-index:71;padding:4px 6px;border:1px solid #e2e8f0;border-radius:10px;
+  box-shadow:0 -3px 10px rgba(15,23,42,.14);align-items:center;gap:6px}
+body.pos-tiny .awg-finbar .awg-totbox{font-size:14px}
+body.pos-tiny .awg-finbar .awg-finish{height:38px;font-size:14px;padding:0 10px}
+body.pos-tiny .pos-mini{position:fixed;bottom:calc(var(--dev-h, 34px) + 2px);left:8px;right:auto;width:44%;
+  background:#fff;z-index:71;padding:4px 6px;border:1px solid #e2e8f0;border-radius:10px;
+  box-shadow:0 -3px 10px rgba(15,23,42,.14)}
+body.pos-tiny .pos-mini .pm{height:38px;font-size:12.5px}
+
+/* 2.1.49: صف عناوين الفاتورة ومربع الإجماليات أصغر — مساحة أكبر للأصناف */
+.awg.pos2 .awg-cart-tbl th{padding:1px 4px !important;font-size:10.5px !important;line-height:1.15 !important;height:19px}
+.awg.pos2 .awg-cart-tbl td{padding:3px 4px !important}
+.awg.pos2 .awg-cart-tbl .awg-num{height:24px}
+.awg.pos2 .awg-cart-tbl .awg-frac button{height:17px;min-width:16px;font-size:10px}
+.awg.pos2 .pos-cart .awg-scroll{padding-top:1px}
+.awg.pos2 .pos-cart #awg-tot{padding:2px 8px}
+.awg.pos2 .awg-grandrow b{font-size:17px}
+.awg.pos2 .awg-grandrow span{font-size:11px}
+.awg.pos2 .awg-discrow>span{font-size:11px;min-width:44px}
+.awg.pos2 .awg-discrow .awg-num{height:22px;width:84px}
+.awg.pos2 .awg-netrow{padding:1px 6px}
+.awg.pos2 .awg-netrow b{font-size:13px}
+.awg.pos2 .awg-netrow span{font-size:11px}
+.awg.pos2 .awg-prline{padding:1px 8px 0;font-size:10.5px}
+.awg.pos2 .awg-finbar{padding:2px 6px 4px}
+.awg.pos2 .awg-finish{height:38px;font-size:15px}
+.awg.pos2 .pos-mini{padding:0 6px 4px}
+.awg.pos2 .pos-mini .pm{height:30px;font-size:12px}
+/* 2.1.49: شريط الدفع والبحث أنحف شوية — يحرّر مساحة للأصناف (شكل بس) */
+.awg.pos2 .awg-top{padding:2px 6px;gap:4px}
+.awg.pos2 .awg-srch{padding:2px 6px;gap:4px}
+.awg.pos2 .awg-srch input{height:30px}
+.awg.pos2 .awg-srch .awg-go{height:30px;padding:0 12px}
+.awg.pos2 .pos-grid{gap:5px}

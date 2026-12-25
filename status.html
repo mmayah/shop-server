@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>GAMA SOLUTIONS — سيرفر المحل</title>
+<style>
+  :root{ --g:#0f6b58; --g2:#0b4f41; --ink:#10221e; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; font-family:'Segoe UI',Tahoma,sans-serif; background:#eef4f2; color:var(--ink); }
+  header{ background:linear-gradient(135deg,var(--g),var(--g2)); color:#fff; padding:16px 20px; }
+  header h1{ margin:0; font-size:18px; }
+  header .sub{ font-size:12px; opacity:.85; margin-top:4px; }
+  main{ padding:16px; display:grid; gap:12px; }
+  .card{ background:#fff; border-radius:14px; padding:14px 16px; box-shadow:0 4px 16px rgba(16,34,30,.08); }
+  .card h2{ margin:0 0 10px; font-size:14px; color:var(--g2); }
+  .big{ font-size:22px; font-weight:800; direction:ltr; text-align:center; background:#e8f5f1; border-radius:10px; padding:12px; letter-spacing:.4px; }
+  .row{ display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-bottom:1px solid #f0f5f3; font-size:13px; }
+  .row:last-child{ border-bottom:0; }
+  .muted{ color:#61756f; font-size:12px; }
+  button{ font-family:inherit; font-size:13px; border:0; border-radius:10px; padding:9px 14px; cursor:pointer; background:var(--g); color:#fff; }
+  button.ghost{ background:#e6f1ee; color:var(--g2); }
+  button:disabled{ opacity:.5; cursor:default; }
+  .btns{ display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  ul{ margin:8px 0 0; padding:0; list-style:none; }
+  li{ display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid #f4f7f6; font-size:12px; }
+  .ok{ color:#0a7a4f; } .bad{ color:#b42318; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GAMA SOLUTIONS — سيرفر المحل</h1>
+  <div class="sub">الأجهزة التانية بتفتح العنوان اللي تحت من المتصفح على نفس الشبكة</div>
+</header>
+<main>
+  <div class="card">
+    <h2>العنوان</h2>
+    <div class="big" id="url">…</div>
+    <div class="muted" id="addrs"></div>
+  </div>
+
+  <div class="card">
+    <h2>الحالة</h2>
+    <div class="row"><span>الأجهزة المتصلة دلوقتي</span><b id="clients">0</b></div>
+    <div class="row"><span>رقم نسخة البيانات</span><b id="dver">0</b></div>
+    <div class="row"><span>آخر حفظ</span><span id="saved" class="muted">—</span></div>
+    <div class="row"><span>إصدار البرنامج</span><span id="ver" class="muted">—</span></div>
+  </div>
+
+  <div class="card">
+    <h2>النسخ الاحتياطي</h2>
+    <div class="row"><span>المجلد</span><span id="bdir" class="muted" style="direction:ltr;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">—</span></div>
+    <div class="btns">
+      <button id="bNow">نسخة احتياطية الآن</button>
+      <button id="bPick" class="ghost">تغيير المجلد</button>
+      <button id="bOpen" class="ghost">افتح مكان البيانات</button>
+    </div>
+    <ul id="blist"></ul>
+  </div>
+
+  <div class="card">
+    <h2>البرنامج</h2>
+    <div class="btns">
+      <button id="uCheck" class="ghost">تحقق من تحديث</button>
+      <button id="fw" class="ghost">السماح في الفايروول</button>
+    </div>
+    <div class="muted" id="msg" style="margin-top:8px"></div>
+  </div>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  let lastStatus = null;
+
+  function say(t, bad){ $('msg').textContent = t; $('msg').className = bad ? 'bad' : 'ok'; }
+
+  async function refresh(){
+    try{
+      const s = await window.shopServer.status();
+      lastStatus = s;
+      $('url').textContent = s.url || 'مش متاح — اتأكد إن الجهاز على الشبكة';
+      $('addrs').textContent = (s.addresses || []).join(' · ');
+      $('clients').textContent = s.clients;
+      $('dver').textContent = s.dataVersion;
+      $('saved').textContent = s.savedAt ? new Date(s.savedAt).toLocaleString('ar-EG') : '—';
+      $('ver').textContent = s.version;
+      $('bdir').textContent = s.backupDir;
+      const ul = $('blist'); ul.innerHTML = '';
+      (s.backups || []).slice(0, 8).forEach(b => {
+        const li = document.createElement('li');
+        const t = new Date(b.modified).toLocaleString('ar-EG');
+        li.innerHTML = '<span>' + t + ' · ' + Math.round(b.bytes/1024) + ' كيلو</span>';
+        const btn = document.createElement('button');
+        btn.className = 'ghost'; btn.textContent = 'استرجاع';
+        btn.onclick = async () => {
+          if (!confirm('استرجاع النسخة دي؟ البيانات الحالية هتتستبدل.')) return;
+          const r = await window.shopServer.restore(b.name);
+          say(r.ok ? 'تم الاسترجاع — النسخة ' + r.version : 'فشل الاسترجاع: ' + r.error, !r.ok);
+          refresh();
+        };
+        li.appendChild(btn);
+        ul.appendChild(li);
+      });
+    }catch(e){ say('تعذّر قراءة الحالة: ' + e.message, true); }
+  }
+
+  $('bNow').onclick = async () => { const r = await window.shopServer.backupNow(); say(r.ok ? 'اتعملت نسخة: ' + r.name : 'فشل: ' + r.error, !r.ok); refresh(); };
+  $('bPick').onclick = async () => { const r = await window.shopServer.pickDir(); if (r.ok) say('مجلد النسخ: ' + r.dir); refresh(); };
+  $('bOpen').onclick = () => window.shopServer.openData();
+  $('fw').onclick = async () => { const r = await window.shopServer.firewall(); say(r.ok ? r.note : 'فشل: ' + r.error, !r.ok); };
+  $('uCheck').onclick = async () => {
+    $('uCheck').disabled = true; say('بيفحص التحديثات…');
+    const r = await window.shopServer.checkUpdate();
+    $('uCheck').disabled = false;
+    if (!r.ok) return say('تعذّر الفحص: ' + r.error, true);
+    if (!r.newer) return say('إنت على آخر إصدار (' + r.current + ')');
+    if (!r.url) return say('فيه إصدار أحدث (' + r.latest + ') بس مفيش ملف تثبيت في الإصدار', true);
+    if (!confirm('فيه إصدار أحدث ' + r.latest + '. تنزّله وتثبّته دلوقتي؟')) return say('');
+    say('بينزّل التحديث…');
+    const u = await window.shopServer.runUpdate(r.url);
+    say(u.ok ? u.note : 'فشل التحديث: ' + u.error, !u.ok);
+  };
+
+  refresh();
+  setInterval(refresh, 3000);
+</script>
+</body>
+</html>

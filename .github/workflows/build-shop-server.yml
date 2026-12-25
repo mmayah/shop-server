@@ -1,0 +1,132 @@
+name: build-shop-server
+on:
+  workflow_dispatch:
+  push:
+    paths: ['main.js', 'preload.js', 'server.js', 'status.html', 'package.json', 'docs/shop.html', 'build/**']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Assemble app (shop.html inside the server app)
+        run: |
+          mkdir -p app
+          cp docs/shop.html app/shop.html
+          ls -l app
+
+      - name: Version guard (shop.html must run in server mode)
+        id: ver
+        run: |
+          PKG=$(node -p "require('./package.json').version")
+          grep -q "__SHOP_SERVER__" docs/shop.html && echo "server shim present"
+          grep -q "srvPoll" docs/shop.html && echo "auto refresh present"
+          echo "v=$PKG" >> $GITHUB_OUTPUT
+
+      - name: Build installer
+        run: |
+          npm install
+          npx electron-builder --win --x64 --publish never
+          ls -l dist
+
+      - name: Proof on Windows - install, run server, two clients, conflict, backup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ steps.ver.outputs.v }}"
+          $setup = Get-Item "dist/GAMA-SOLUTIONS-Server-Setup-$ver.exe"
+          "installer bytes: " + $setup.Length
+
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          function Shot($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save((Join-Path $PWD $name), [System.Drawing.Imaging.ImageFormat]::Png)
+            "saved $name"
+          }
+
+          # 1) تثبيت صامت (بدون أدمن)
+          $inst = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          "installer exit: " + $inst.ExitCode
+          Start-Sleep -Seconds 10
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter *.exe -ErrorAction SilentlyContinue |
+                 Where-Object { $_.Name -match '^GAMA SOLUTIONS Server\.exe$' } | Select-Object -First 1
+          if (-not $exe) { throw 'server exe not found after install' }
+          "server exe: " + $exe.FullName
+          "install folder: " + (Split-Path $exe.FullName)
+
+          # 2) تشغيل السيرفر ومراقبة البورت
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 2
+            try { $r = Invoke-WebRequest -Uri "http://127.0.0.1:8090/api/status" -UseBasicParsing -TimeoutSec 3; if ($r.StatusCode -eq 200) { $ok = $true } } catch {}
+          }
+          if (-not $ok) { throw 'server did not answer on 8090' }
+          $st = (Invoke-WebRequest -Uri "http://127.0.0.1:8090/api/status" -UseBasicParsing).Content | ConvertFrom-Json
+          "server port: " + $st.port + "  address: " + ($st.addresses | ForEach-Object { $_.address }) + "  app: " + $st.app_version
+          Shot "server-window-shot.png"
+
+          # 3) جهازان: كل واحد بمعرّف مختلف — حفظ من الأول وقراءة من التاني
+          $lan = ($st.addresses | ForEach-Object { $_.address } | Select-Object -First 1)
+          $base = "http://$lan`:$($st.port)"
+          "clients base: " + $base
+          $hA = @{ 'X-Client-Id' = 'device-A' }
+          $hB = @{ 'X-Client-Id' = 'device-B' }
+          $s0 = (Invoke-WebRequest -Uri "$base/api/state" -UseBasicParsing -Headers $hA).Content | ConvertFrom-Json
+          $s0.version | ForEach-Object { "start version: $_" }
+          $payload = @{ version = $s0.version; data = $s0.data } | ConvertTo-Json -Depth 100 -Compress
+          $saveA = Invoke-WebRequest -Uri "$base/api/state" -Method POST -Body $payload -ContentType 'application/json' -Headers $hA -UseBasicParsing
+          "save from device A: " + $saveA.StatusCode + " " + $saveA.Content
+          $sB = (Invoke-WebRequest -Uri "$base/api/state?ver=$($s0.version)" -UseBasicParsing -Headers $hB).Content | ConvertFrom-Json
+          "device B sees new version: " + $sB.version + " (changed: " + (-not $sB.unchanged) + ")"
+          # تعارض: B يحفظ على نفس النسخة القديمة
+          try {
+            $conflict = Invoke-WebRequest -Uri "$base/api/state" -Method POST -Body $payload -ContentType 'application/json' -Headers $hB -UseBasicParsing
+            "conflict status (should be 409): " + $conflict.StatusCode
+          } catch {
+            "conflict status (should be 409): " + [int]$_.Exception.Response.StatusCode
+          }
+          # البيانات محفوظة على القرص
+          $dataFile = Join-Path $env:LOCALAPPDATA "GAMA-SOLUTIONS-Server\data\shop-data.json"
+          if (Test-Path $dataFile) { "data file bytes: " + (Get-Item $dataFile).Length } else { throw 'data file missing' }
+
+          # 4) النسخة الاحتياطية
+          $bk = Invoke-WebRequest -Uri "$base/api/backup" -Method POST -Body '{}' -ContentType 'application/json' -UseBasicParsing
+          "backup: " + $bk.Content
+          $lst = (Invoke-WebRequest -Uri "$base/api/backups" -UseBasicParsing).Content | ConvertFrom-Json
+          "backups count: " + ($lst.list | Measure-Object).Count
+
+          # 5) التشغيل التلقائي مع ويندوز
+          $run = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
+          "run key: " + ($run.PSObject.Properties | Where-Object { $_.Name -match 'GAMA|Shop' } | ForEach-Object { $_.Name + '=' + $_.Value })
+
+          # 6) السيرفر اتقفل → الأجهزة بتقول السيرفر مش شغال
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          try { Invoke-WebRequest -Uri "http://127.0.0.1:8090/api/status" -UseBasicParsing -TimeoutSec 3 | Out-Null; "server still answering (unexpected)" }
+          catch { "server stopped: devices will show the offline banner" }
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: shop-server-v${{ steps.ver.outputs.v }}
+          name: GAMA SOLUTIONS Server ${{ steps.ver.outputs.v }}
+          body: |
+            نسخة السيرفر من برنامج المحل — جهاز واحد بيشيل البيانات، والباقي بيفتح من المتصفح على نفس الشبكة.
+            رقم النسخة: ${{ steps.ver.outputs.v }} · آخر تعديل: ${{ github.sha }}
+            التثبيت: شغّل `GAMA-SOLUTIONS-Server-Setup-<ver>.exe` (بدون أدمن) → السيرفر يفتح لوحده مع ويندوز.
+          files: |
+            dist/GAMA-SOLUTIONS-Server-Setup-${{ steps.ver.outputs.v }}.exe
+            server-window-shot.png

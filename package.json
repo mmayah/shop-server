@@ -1,0 +1,33 @@
+{
+  "name": "gama-shop-server",
+  "version": "1.0.0",
+  "description": "GAMA SOLUTIONS — shop server edition (multi-device)",
+  "author": "GAMA SOLUTIONS",
+  "main": "main.js",
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.gama.shopserver",
+    "productName": "GAMA SOLUTIONS Server",
+    "files": ["main.js", "preload.js", "server.js", "status.html", "build/gama.ico", "app/**/*"],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/gama.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "GAMA SOLUTIONS Server",
+      "runAfterFinish": true,
+      "artifactName": "GAMA-SOLUTIONS-Server-Setup-${version}.exe"
+    }
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2"
+  }
+}
