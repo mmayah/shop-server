@@ -20,6 +20,18 @@ let tray = null;
 let srv = null;
 let cfg = { backupDir: '', lastHourly: '', lastDay: '' };
 
+/* 1.0.5: سجل تشغيل — لو السيرفر ماقامش على ويندوز نعرف السبب بالظبط */
+function slog(msg) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.appendFileSync(path.join(DATA_DIR, 'startup.log'),
+      new Date().toISOString() + ' ' + msg + '\r\n');
+  } catch (e) {}
+}
+process.on('uncaughtException', function (e) { slog('uncaughtException: ' + ((e && e.stack) || e)); });
+process.on('unhandledRejection', function (e) { slog('unhandledRejection: ' + ((e && e.stack) || e)); });
+slog('main.js loaded, version ' + APP_VERSION + ', html=' + HTML);
+
 function readCfg() {
   try { cfg = Object.assign(cfg, JSON.parse(fs.readFileSync(CFG_FILE, 'utf8'))); } catch (e) {}
 }
@@ -78,14 +90,18 @@ function statusPayload() {
 
 function startServer() {
   readCfg();
+  slog('createShopServer: start');
   srv = createShopServer({
     dataDir: DATA_DIR, htmlPath: HTML, version: APP_VERSION,
     backupDir: backupDir()
   });
+  slog('createShopServer: done');
   return srv.listen(8090).then(function (r) {
+    slog('listening port=' + r.port + ' addrs=' + JSON.stringify(r.addresses));
     console.log('server listening', r.port, r.addresses);
     return r;
   }).catch(function (e) {
+    slog('listen FAILED: ' + ((e && e.stack) || e));
     dialog.showErrorBox('GAMA SOLUTIONS', 'تعذّر تشغيل السيرفر: ' + ((e && e.message) || e));
     throw e;
   });
@@ -215,6 +231,7 @@ ipcMain.handle('srv:runUpdate', async function (_e, url) {
 });
 
 app.on('ready', function () {
+  slog('app ready');
   startServer().then(function () {
     createWindow();
     try {
@@ -231,7 +248,7 @@ app.on('ready', function () {
     } catch (e) {}
     try { app.setLoginItemSettings({ openAtLogin: true, path: process.execPath }); } catch (e) {}
     scheduleBackups();
-  }).catch(function () { app.quit(); });
+  }).catch(function (e) { slog('startup aborted: ' + ((e && e.stack) || e)); app.quit(); });
 });
 
 app.on('window-all-closed', function (e) { /* السيرفر يفضل شغال في الخلفية */ });
