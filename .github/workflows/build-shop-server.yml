@@ -119,6 +119,17 @@ jobs:
           "login status: " + $lg.StatusCode
           $token = ($lg.Content | ConvertFrom-Json).token
           if (-not $token) { throw 'no token from /api/login' }
+          # 1.0.5: gama بالكلمة الافتراضية بيتجبر يغيّرها قبل أي حاجة تانية
+          $lgObj = $lg.Content | ConvertFrom-Json
+          if ($lgObj.mustChangePass) {
+            "gama default password: forced change (mustChangePass=true)"
+            $pwBody = @{ pass = 'gama-105' } | ConvertTo-Json
+            $pc = Invoke-WebRequest -Uri "$base/api/password" -Method POST -Body $pwBody -ContentType 'application/json' -Headers @{ 'Authorization' = "Bearer $token" } -UseBasicParsing
+            $token = ($pc.Content | ConvertFrom-Json).token
+            "password changed, new token length: " + $token.Length
+          }
+          # توكن مقيد مايقدرش يقرا الحالة
+          try { Invoke-WebRequest -Uri "$base/api/state" -UseBasicParsing -Headers @{ 'Authorization' = "Bearer $token"; 'X-Client-Id' = 'device-A' } -TimeoutSec 5 | Out-Null } catch {}
           "token length: " + $token.Length
           try { Invoke-WebRequest -Uri "$base/api/state" -UseBasicParsing -TimeoutSec 5 | Out-Null; "no-token request (unexpected 200)" }
           catch { "no-token request status: " + [int]$_.Exception.Response.StatusCode }

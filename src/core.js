@@ -4,7 +4,7 @@
    ============================================================ */
 'use strict';
 
-var VERSION = '2.1.70';
+var VERSION = '2.1.72';
 var IS_FILE = (location.protocol === 'file:');
 var HIDE_PHONES = !!(window.__SEED__ && window.__SEED__.hidePhones) && !IS_FILE;
 var BUILD_DATE = '2026-12-24';
@@ -233,25 +233,32 @@ function srvAuthHeaders(extra){
 function srvSetToken(t){ SRV.token = String(t || ''); try { localStorage.setItem('awg_srv_token', SRV.token); } catch(e){} }
 function srvLogout(){ srvSetToken(''); SRV.needLogin = true; S.user = null; try { renderLogin(); } catch(e){} }
 /* دخول على السيرفر: السيرفر هو اللي بيتحقق وبيطلع توكن */
-/* أول مرة على سيرفر فاضي: نرفع بيانات البداية (فيها المدير gama) وناخد توكن */
-function srvBootstrap(){
-  var snap = snapshot();
-  return fetch(SRV.base + '/api/bootstrap', { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': SRV.cid },
-      body: JSON.stringify({ data: snap }) })
-    .then(function(r){ return r.json().then(function(j){ j.__status = r.status; return j; }); })
-    .then(function(j){
-      if (j.__status === 200){ SRV.ver = j.version || 1; return true; }
-      return false;
-    })
-    .catch(function(){ return false; });
-}
 function srvLogin(user, pass){
   return fetch(SRV.base + '/api/login', { method: 'POST', cache: 'no-store',
       headers: srvAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ user: String(user || ''), pass: String(pass || '') }) })
     .then(function(r){ return r.json().then(function(j){ j.__status = r.status; return j; }); })
     .then(function(j){
+      /* 1.0.5: gama بكلمة السر الافتراضية — السيرفر بيرفض أي حاجة لحد ما تتغير، فبنطلبها هنا */
+      if (j.__status === 200 && j.mustChangePass && j.token){
+        srvSetToken(j.token);
+        var p1 = window.prompt('كلمة سر gama الافتراضية ممنوعة على السيرفر.\nاكتب كلمة سر جديدة (4 حروف على الأقل):');
+        if (!p1) { srvSetToken(''); return { ok: false, error: 'لازم تغيّر كلمة سر gama الأول' }; }
+        var p2 = window.prompt('أعد كتابة كلمة السر الجديدة:');
+        if (String(p1) !== String(p2)) { srvSetToken(''); return { ok: false, error: 'التأكيد مش مطابق' }; }
+        return fetch(SRV.base + '/api/password', { method: 'POST', cache: 'no-store',
+            headers: srvAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ pass: String(p1) }) })
+          .then(function(r){ return r.json().then(function(x){ x.__status = r.status; return x; }); })
+          .then(function(x){
+            if (x.__status !== 200 || !x.token) { srvSetToken(''); return { ok: false, error: x.error || 'تعذّر تغيير كلمة السر' }; }
+            srvSetToken(x.token);
+            SRV.ver = x.version || 0;
+            SRV.needLogin = false;
+            if (x.data) srvApply(x.data);
+            return { ok: true, user: j.user || user };
+          });
+      }
       if (j.__status !== 200 || !j.token) return { ok: false, error: j.error || 'اسم المستخدم أو كلمة السر غلط' };
       srvSetToken(j.token);
       SRV.ver = j.version || 0;
@@ -264,7 +271,7 @@ function srvLogin(user, pass){
 
 function srvGet(){
   return fetch(SRV.base + '/api/state', { cache: 'no-store', headers: srvAuthHeaders() })
-    .then(function(r){ if (r.status === 401){ srvLogout(); throw new Error('401'); } if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function(r){ if (r.status === 401){ srvLogout(); throw new Error('401'); } if (r.status === 403){ throw new Error('مش من صلاحيتك'); } if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function(j){ SRV.ver = j.version || 0; SRV.fails = 0; srvBanner(false); return j.data || null; })
     .catch(function(){ srvFail(); return null; });
 }
@@ -276,11 +283,8 @@ function srvPut(snap){
     .then(function(j){
       SRV.fails = 0; srvBanner(false);
       if (j.__status === 401){ srvLogout(); return false; }
+      if (j.__status === 403){ try { toast(j.error || 'مش من صلاحيتك', 'bad'); } catch(e){} return false; }
       if (j.__status === 409 || j.conflict){ srvConflict(j); return false; }
-      if (j.__status && j.__status !== 200){
-        try { toast('السيرفر رفض الحفظ: ' + (j.error || j.__status), 'bad'); } catch(e){}
-        return false;
-      }
       if (j.version != null) SRV.ver = j.version;
       return true;
     })

@@ -210,17 +210,17 @@ ipcMain.handle('srv:runUpdate', async function (_e, url) {
     function launch() {
       try {
         /* التحقق من بصمة الملف قبل التثبيت — لو مش مطابقة مايتنفذش */
+        /* 1.0.5: البصمة إلزامية — غيابها أو أي خطأ في قراءتها = رفض، مش سماح */
         try {
           const want = String(global.__updDigest || '').replace(/^sha256:/i, '').toLowerCase();
-          if (want) {
-            const crypto = require('crypto');
-            const got = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-            if (got !== want) {
-              resolve({ ok: false, error: 'الملف اللي نزل مش مطابق للبصمة — مااتنفذش' });
-              return;
-            }
-          }
-        } catch (e) {}
+          if (!want) { resolve({ ok: false, error: 'مفيش بصمة sha256 للملف — التثبيت مرفوض' }); return; }
+          const crypto = require('crypto');
+          const got = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+          if (got !== want) { resolve({ ok: false, error: 'الملف اللي نزل مش مطابق للبصمة — مااتنفذش' }); return; }
+        } catch (e) {
+          resolve({ ok: false, error: 'تعذّر التحقق من بصمة الملف — التثبيت مرفوض' });
+          return;
+        }
         try { doBackup('hourly'); } catch (e) {}   /* نسخة احتياطية قبل أي تطبيق */
         spawn(file, ['/S'], { detached: true, stdio: 'ignore' }).unref();
         resolve({ ok: true, note: 'التحديث بيتركّب في الخلفية. البرنامج هيقفل ويفتح لوحده.' });

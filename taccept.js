@@ -37,9 +37,21 @@ async function openClient(port, label) {
   return { chrome, ev, shot, errs, send };
 }
 
+async function prepGama() {
+  /* 1.0.5: السيرفر بيرفض gama بالكلمة الافتراضية — بنغيّرها مرة واحدة قبل اختبار الشاشة */
+  const l = await fetch(BASE + 'api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'gama', pass: 'mm' }) });
+  const lj = await l.json();
+  if (lj.mustChangePass && lj.token) {
+    const c = await fetch(BASE + 'api/password', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + lj.token }, body: JSON.stringify({ pass: 'gama-105' }) });
+    return (await c.json()).ok === true;
+  }
+  return true;
+}
+
 (async () => {
   const out = [];
   const R = (n, c, x) => out.push((c ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? ' :: ' + JSON.stringify(x) : ''));
+  await prepGama();
   const A = await openClient(9421, 'A');
   const B = await openClient(9422, 'B');
   try {
@@ -49,7 +61,7 @@ async function openClient(port, label) {
 
     const login = async (C) => C.ev(`(function(){
       var f = document.querySelector('#app form[data-form="login"]');
-      f.elements.user.value='gama'; f.elements.pass.value='mm'; FORMS.login(f);
+      f.elements.user.value='gama'; f.elements.pass.value='gama-105'; FORMS.login(f);
       return { started: true };
     })()`);
     await login(A); await login(B);

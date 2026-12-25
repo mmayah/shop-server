@@ -385,7 +385,7 @@ SCREENS.dev = function(){
   var rows = T('permissions'), tot = Object.keys(T('item')).length;
   h += '<div class="card"><div class="card-h"><h2>التشخيص</h2></div>' +
     '<div class="list-row"><div class="g"><b>النسخة</b><span>' + VERSION + ' — ' + fmtDate(BUILD_DATE) + '</span></div></div>' +
-    '<div class="list-row"><div class="g"><b>إصدار البرنامج والغلاف</b><span>البرنامج ' + VERSION + ' · الغلاف 1.6.0</span></div></div>' +
+    '<div class="list-row"><div class="g"><b>إصدار البرنامج</b><span>' + VERSION + ' — ' + fmtDate(BUILD_DATE) + '</span></div></div>' +
     '<div class="list-row"><div class="g"><b>التخزين</b><span>' + (S.storage === 'idb' ? 'IndexedDB' : S.storage === 'ls' ? 'localStorage' : 'ذاكرة') + '</span></div></div>' +
     '<div class="list-row"><div class="g"><b>الجداول</b><span>' + Object.keys(cur().tables).length + ' جدول · ' + Object.keys(cur().tables).reduce(function(a, k){ return a + (cur().tables[k] || []).length; }, 0) + ' صف</span></div></div>' +
     '<div class="list-row"><div class="g"><b>المستخدمين</b><span>' + rows.length + '</span></div></div>' +
@@ -417,7 +417,17 @@ SCREENS.dev = function(){
 
   h += '<div class="card"><div class="card-h"><h2>أمان</h2></div>' +
     '<div class="btn-row"><button class="btn" data-act="devLock">قفل الصفحة</button>' +
-    '<button class="btn danger" data-act="devChangePass">تغيير كلمة السر</button></div></div>';
+    '<button class="btn danger" data-act="devChangePass">تغيير كلمة سر صفحة المطور</button></div></div>';
+
+  /* 2.1.72: كلمة سر حساب gama نفسه — هي اللي بتفتح البرنامج على كل الأجهزة ونسخة السيرفر */
+  var gamaRow = (T('signup') || []).filter(function(x){ return String(x.user_name || '').toLowerCase() === 'gama'; })[0];
+  h += '<div class="card"><div class="card-h"><h2>كلمة سر حساب gama</h2></div>' +
+    '<div class="note info">دي كلمة السر اللي بتفتح البرنامج نفسه (ومعاها كل أجهزة نسخة السيرفر) — مش كلمة سر صفحة المطور.</div>' +
+    (gamaRow ? ('<div class="field"><label>كلمة السر الجديدة</label><input class="inp" type="password" id="gama-p1"></div>' +
+      '<div class="field"><label>تأكيد كلمة السر</label><input class="inp" type="password" id="gama-p2"></div>' +
+      '<div class="btn-row" style="margin-top:10px"><button class="btn primary" data-act="gamaSetPass">حفظ كلمة سر gama</button></div>')
+      : '<div class="note warn">حساب gama مش موجود في النسخة دي.</div>') +
+    '</div>';
   try { setTimeout(devClientsRefresh, 80); } catch(e){}
   return h;
 };
@@ -974,4 +984,23 @@ ACT.devOpen = function(){
   if (typeof isDevUser !== 'function' || !isDevUser()) return toast('الصفحة دي لحساب المطور بس', 'bad');
   auditAdd('فتح صفحة المطور', 'dev', 'gama', VERSION, '', '');
   go('dev');
+};
+
+
+/* 2.1.72: تغيير كلمة سر حساب gama من صفحة المطور — بتتحفظ في صف المستخدم نفسه
+   فالنسخة المحلية ونسخة السيرفر الاتنين بيقبلوا الجديدة على طول. */
+ACT.gamaSetPass = function(){
+  if (typeof isDevUser === 'function' && !isDevUser()) return toast('الصفحة دي لحساب المطور بس', 'bad');
+  var p1 = (document.getElementById('gama-p1') || {}).value || '';
+  var p2 = (document.getElementById('gama-p2') || {}).value || '';
+  if (p1.length < 4) return toast('كلمة السر قصيرة — 4 حروف/أرقام على الأقل', 'bad');
+  if (p1 !== p2) return toast('التأكيد مش مطابق لكلمة السر', 'bad');
+  var row = (T('signup') || []).filter(function(x){ return String(x.user_name || '').toLowerCase() === 'gama'; })[0];
+  if (!row) return toast('حساب gama مش موجود في النسخة دي', 'bad');
+  pwMake(p1).then(function(h){
+    row.user_password = h;
+    row.fail_count = '0'; row.lock_until = '0';
+    save(); render();
+    toast('اتحفظت كلمة سر gama — هتشتغل على أجهزة السيرفر كمان', 'ok');
+  });
 };

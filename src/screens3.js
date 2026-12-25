@@ -1203,13 +1203,7 @@ function boot(){
     render();
   } catch(e){ console.error(e); }
 
-  (SRV.on ? Promise.resolve(null).then(function(){
-      S.storage = 'srv';
-      return srvGet().then(function(st){
-        if (st) return st;
-        return srvBootstrap().then(function(ok){ return ok ? srvGet() : null; });
-      });
-    })
+  (SRV.on ? Promise.resolve(null).then(function(){ S.storage = 'srv'; return loadState(); })
           : idbOpen().then(function(db){
     _idb = db; S.storage = 'idb';
     return loadState();
@@ -1285,8 +1279,10 @@ FORMS.login = function(f){
       if (typeof lockFail === 'function'){
         lockFail(cand);
         if (lockState(cand)) return toast('تم قفل الدخول ' + LOCK_MIN + ' دقايق بعد 5 محاولات غلط', 'bad');
+        /* 2.1.72: حساب المطور (gama) مايتقفلش — فمفيش عدّاد وهمي ثابت على 5 */
+        if (String(cand.user_name || '').toLowerCase() === 'gama') return toast('اسم المستخدم أو كلمة السر غلط', 'bad');
         var left = LOCK_TRIES - (parseInt(cand.fail_count || '0', 10) || 0);
-        return toast('اسم المستخدم أو كلمة السر غلط — باقي ' + Math.max(0, left) + ' محاولة', 'bad');
+        return toast('اسم المستخدم أو كلمة السر غلط — باقي ' + arTries(Math.max(0, left)), 'bad');
       }
       return toast('اسم المستخدم أو كلمة السر غلط', 'bad');
     }

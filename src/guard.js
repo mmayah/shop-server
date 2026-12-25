@@ -591,6 +591,15 @@ function recVerify(code){
 }
 /* قفل بعد 5 محاولات غلط */
 var LOCK_TRIES = 5, LOCK_MIN = 5;
+/* 2.1.72: عدّاد المحاولات بصيغة عربية مظبوطة: 1 محاولة واحدة · 2 محاولتين · 3–10 محاولات · 11+ محاولة */
+function arTries(n){
+  n = Math.max(0, parseInt(n, 10) || 0);
+  if (n === 0) return 'مفيش محاولات فاضلة';
+  if (n === 1) return 'محاولة واحدة';
+  if (n === 2) return 'محاولتين';
+  if (n <= 10) return n + ' محاولات';
+  return n + ' محاولة';
+}
 function lockState(u){
   if (String((u && u.user_name) || '').toLowerCase() === 'gama') return 0;   /* حساب المطور مايتقفلش */
   var until = parseInt(u.lock_until || '0', 10) || 0;

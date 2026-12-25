@@ -747,6 +747,13 @@ function renderLogin(){
   var seed = window.__SEED__ || {};
   var note = IS_FILE ? 'البيانات محفوظة على هذا الجهاز' : (seed.note || 'نسخة عرض — البيانات محفوظة على جهازك الأصلي');
   var body;
+  /* 2.1.72: عنوان شاشة الدخول = اسم المحل من الإعدادات، وإلا GAMA SOLUTIONS */
+  var loginTitle = function(){
+    var nm = String((shopInfo() || {}).name || '').trim();
+    var bad = ['', 'محل تجريبي', 'تجريبي', 'نسخة تجريبية', 'demo', 'Demo', 'DEMO', 'بيانات تجريبية', 'برنامج المحل', 'المحل'];
+    if (bad.indexOf(nm) >= 0) return 'GAMA SOLUTIONS';
+    return nm;
+  };
   if (needsSetup()){
     var first = (T('signup') || [])[0] || {};
     body =
@@ -762,7 +769,7 @@ function renderLogin(){
       '<div class="users-hint">مفيش كلمة سر افتراضية — اللي هتكتبه هنا هو اللي هيدخل بيه من الآن.</div>';
   } else {
     body =
-      '<h1>' + esc((shopInfo().name || 'برنامج المحل')) + '</h1><p>سجّل الدخول للمتابعة</p>' +
+      '<h1>' + esc(loginTitle()) + '</h1><p>سجّل الدخول للمتابعة</p>' +
       '<form data-form="login" autocomplete="off">' +
         '<div class="field"><label>اسم المستخدم</label><input class="inp" name="user" dir="ltr" autocomplete="off" value="" placeholder="ادخل اسم المستخدم" data-autofocus></div>' +
         '<div class="field"><label>كلمة السر</label><input class="inp" name="pass" type="password" autocomplete="off" value="" placeholder="ادخل كلمة المرور"></div>' +

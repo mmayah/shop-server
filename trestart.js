@@ -7,11 +7,26 @@ const BASE = 'http://127.0.0.1:8090';
 const DATA = process.env.SRV_DATA || '/tmp/srvdata';
 
 async function login() {
-  const r = await fetch(BASE + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'gama', pass: 'mm' }) });
+  const r = await fetch(BASE + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'gama', pass: 'gama-105' }) });
   return { status: r.status, body: await r.json() };
 }
 
+async function prepGama() {
+  /* 1.0.5: أول مرة gama بيكتب الكلمة الافتراضية فيتطلب تغييرها، وبعد كده بيدخل بالجديدة */
+  for (const pw of ['mm', 'gama-105']) {
+    const l = await fetch(BASE + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'gama', pass: pw }) });
+    const lj = await l.json();
+    if (lj.mustChangePass && lj.token) {
+      const c = await fetch(BASE + '/api/password', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + lj.token }, body: JSON.stringify({ pass: 'gama-105' }) });
+      return (await c.json()).ok === true;
+    }
+    if (lj.token) return true;
+  }
+  return false;
+}
+
 (async () => {
+  await prepGama();
   const out = [];
   const R = (n, c, x) => out.push((c ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? ' :: ' + JSON.stringify(x) : ''));
 

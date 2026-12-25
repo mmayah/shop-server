@@ -1242,59 +1242,51 @@ SCREENS.reports = function(){
 };
 function buildReport(tab, from, to){
   if (tab === 'daily'){
+    /* 2.1.72: كل يوم من dayStats — المبيعات من رأس الفاتورة، الخصم شامل خصم الفاتورة،
+       والمرتجع بيتخصم في نفس اليوم اللي اترجع فيه (مش في صف إجمالي تحت بس). */
     var sales = salesInRange(from, to);
-    var days = {};
+    var profitBy = {}, lineTotalBy = {}, invsBy = {};
     sales.forEach(function(r){
       var d = String(r.date).slice(0,10);
-      if (!days[d]) days[d] = { date: d, total: 0, profit: 0, disc: 0, qty: 0, invs: {} };
-      days[d].total += n(r.total); days[d].profit += n(r.profit); days[d].disc += n(r.discount); days[d].qty += n(r.count);
-      days[d].invs[r.invoice] = 1;
+      profitBy[d] = round2((profitBy[d] || 0) + n(r.profit));
+      lineTotalBy[d] = round2((lineTotalBy[d] || 0) + n(r.total));
+      (invsBy[d] = invsBy[d] || {})[r.invoice] = 1;
     });
-    var exps = expensesRealInRange(from, to);
-    var legacyExp = sumBy(expensesLegacyReturnsInRange(from, to), 'price');
-    exps.forEach(function(e){
-      var d = String(e.date).slice(0,10);
-      if (!days[d]) days[d] = { date: d, total: 0, profit: 0, disc: 0, qty: 0, invs: {}, exp: 0 };
-      days[d].exp = (days[d].exp || 0) + n(e.price);
-    });
-    /* الإجمالي من رأس الفاتورة: نستبدل مجموع السطور بإجمالي الرأس لنفس اليوم */
-    var headByDay = {}, headAll = 0;
-    invoicesInRange(from, to).forEach(function(h){
-      var d = String(h.invoice_date || '').slice(0,10);
-      headByDay[d] = round2((headByDay[d] || 0) + n(h.total));
-      headAll = round2(headAll + n(h.total));
-    });
+    var dayKeys = {};
+    var idxAll = dayIndex();
+    Object.keys(idxAll).forEach(function(d){ if (d >= from && d <= to) dayKeys[d] = 1; });
+    Object.keys(profitBy).forEach(function(d){ if (d >= from && d <= to) dayKeys[d] = 1; });
+    keys = Object.keys(dayKeys).sort();
+    var T1 = { total:0, profit:0, disc:0, qty:0, exp:0, invs:0, ret:0 };
     var linesAll = 0;
-    Object.keys(days).forEach(function(k){ linesAll = round2(linesAll + days[k].total); });
-    Object.keys(headByDay).forEach(function(k){
-      if (!days[k]) days[k] = { date: k, total: 0, profit: 0, disc: 0, qty: 0, invs: {}, exp: 0 };
-      days[k].headTotal = headByDay[k];
-    });
-    keys = Object.keys(days).sort();
-    var T1 = { total:0, profit:0, disc:0, qty:0, exp:0, invs:0 };
     var trs = keys.map(function(k){
-      var d = days[k];
-      var dayTotal = (d.headTotal !== undefined) ? d.headTotal : d.total;
-      T1.total += dayTotal; T1.profit += d.profit; T1.disc += d.disc; T1.qty += d.qty; T1.exp += (d.exp || 0); T1.invs += Object.keys(d.invs).length;
-      return { cells: [ fmtDate(d.date), dayName(d.date), fmt(Object.keys(d.invs).length), fmt(d.qty), fmt(dayTotal), fmt(d.disc), fmt(d.profit), fmt(d.exp || 0), '<b>' + fmt(round2(dayTotal - (d.exp || 0))) + '</b>' ] };
+      var st = dayStats(k);
+      var prof = round2((profitBy[k] || 0) - (st.returnsProfit || 0));   /* 2.1.72: الربح بعد مرتجعات اليوم */
+      var net = round2(st.total - st.returns - st.expenses);
+      T1.total = round2(T1.total + st.total); T1.profit = round2(T1.profit + prof);
+      T1.disc = round2(T1.disc + st.discount); T1.qty = round2(T1.qty + st.items);
+      T1.exp = round2(T1.exp + st.expenses); T1.invs += st.invoices; T1.ret = round2(T1.ret + st.returns);
+      linesAll = round2(linesAll + (lineTotalBy[k] || 0));
+      return { date: k, day: st, net: net, profit: prof,
+        cells: [ fmtDate(k), dayName(k), fmt(st.invoices), fmt(st.items), fmt(st.total), fmt(st.returns), fmt(st.discount), fmt(prof), fmt(st.expenses), '<b>' + fmt(net) + '</b>' ] };
     });
-    var html = tableHTML([{label:'التاريخ'},{label:'اليوم'},{label:'فواتير',cls:'num'},{label:'قطع',cls:'num'},{label:'المبيعات',cls:'num'},{label:'الخصم',cls:'num'},{label:'الربح',cls:'num'},{label:'مصروفات',cls:'num'},{label:'الصافي',cls:'num'}], trs, {icon:'chart', empty:'لا توجد حركة في هذه الفترة'});
+    var html = tableHTML([{label:'التاريخ'},{label:'اليوم'},{label:'فواتير',cls:'num'},{label:'قطع',cls:'num'},{label:'المبيعات',cls:'num'},{label:'مرتجعات',cls:'num'},{label:'الخصم',cls:'num'},{label:'الربح',cls:'num'},{label:'مصروفات',cls:'num'},{label:'الصافي',cls:'num'}], trs, {icon:'chart', empty:'لا توجد حركة في هذه الفترة'});
     html += '<div class="list-row" style="margin-top:8px"><div class="g"><b>الإجمالي</b><span>' + fmt(T1.invs) + ' فاتورة · ' + fmt(T1.qty) + ' قطعة</span></div><b>' + fmt(T1.total) + '</b></div>';
-    html += '<div class="list-row"><div class="g"><b>الربح</b><span>بعد الخصم</span></div><b>' + fmt(T1.profit) + '</b></div>';
+    html += '<div class="list-row"><div class="g"><b>الربح</b><span>بعد الخصم وبعد المرتجعات</span></div><b>' + fmt(T1.profit) + '</b></div>';
     var headLinesDiff = round2(T1.total - linesAll);
     if (Math.abs(headLinesDiff) > 0.01){
       html += '<div class="list-row"><div class="g"><b>فرق رأس الفاتورة عن أسطرها</b><span>موجود في بيانات البرنامج القديم — مش من البرنامج · الأسطر ' + fmt(linesAll) + '</span></div><b style="color:#b45309">' + fmt(headLinesDiff) + '</b></div>';
     }
-    var retTotal = sumBy(returnsInRange(from, to), 'total');
+    var retTotal = T1.ret;
     if (retTotal) html += '<div class="list-row"><div class="g"><b>المرتجعات</b><span>بتتخصم من صافي البيع</span></div><b style="color:#b45309">− ' + fmt(retTotal) + '</b></div>';
     var invDiscTotal = sumBy(T('invs').filter(function(h){ var d = String(h.invoice_date || '').slice(0,10); return d >= from && d <= to; }), 'discount');
     var extraDisc = round2(n(invDiscTotal) - n(T1.disc));
     if (extraDisc > 0.004) html += '<div class="list-row"><div class="g"><b>خصم على الفواتير</b><span>خصم إجمالي مطبّق بعد السطور</span></div><b>' + fmt(extraDisc) + '</b></div>';
     html += '<div class="list-row"><div class="g"><b>المصروفات</b><span>بدون المرتجعات</span></div><b>' + fmt(T1.exp) + '</b></div>';
+    var legacyExp = sumBy(expensesLegacyReturnsInRange(from, to), 'price');
     if (legacyExp) html += '<div class="list-row"><div class="g"><b>مرتجع بيع مسجَّل في المصروفات</b><span>محسوب في المرتجعات — مش في المصروفات</span></div><b>' + fmt(legacyExp) + '</b></div>';
-    if (retTotal) html += '<div class="list-row"><div class="g"><b>الربح بعد المرتجعات</b><span>الربح − المرتجعات</span></div><b>' + fmt(round2(T1.profit - retTotal)) + '</b></div>';
     html += '<div class="list-row"><div class="g"><b>الصافي</b><span>مبيعات − مرتجعات − مصروفات</span></div><b style="font-size:16px">' + fmt(round2(T1.total - retTotal - T1.exp)) + '</b></div>';
-    return { html: html, kind:'daily', from: from, to: to, totals: T1, rows: keys.map(function(k){ return days[k]; }) };
+    return { html: html, kind:'daily', from: from, to: to, totals: T1, rows: trs.map(function(x){ return x.day; }) };
   }
   if (tab === 'items'){
     var sales2 = salesInRange(from, to);

@@ -817,17 +817,43 @@ ACT.awgSlider = function(d, el){
 /* ---------- الحركة اليومية + تقفيلة اليوم ---------- */
 var _dayCache = {};
 var _dayIdx = { ver: -1, days: {} };
+/* ربح المرتجع: من سطر البيع الأصلي (نفس الفاتورة + نفس الصنف) بنسبة الكمية؛
+   ولو السطر مش موجود نستخدم تكلفة الصنف الحالية؛ ولو الصنف نفسه مش موجود = صفر. */
+function returnProfitOf(r){
+  var qty = n(r.count), amt = n(r.total);
+  if (!(qty > 0)) return 0;
+  var inv = String(r.invoice || ''), nm = String(r.item || '').trim();
+  var lines = T('daily_sales') || [];
+  for (var i = 0; i < lines.length; i++){
+    var l = lines[i];
+    if (String(l.invoice) !== inv) continue;
+    if (String(l.item_name || '').trim() !== nm) continue;
+    var lc = n(l.count), lt = n(l.total);
+    /* بنسبة المبلغ أولًا (المرتجع ممكن يكون جزئي في نفس القطعة)، وبعدها بنسبة الكمية */
+    if (lt > 0) return round2(n(l.profit) * (amt / lt));
+    if (lc > 0) return round2(n(l.profit) / lc * qty);
+  }
+  var it = (T('item') || []).filter(function(x){ return String(x.name || '').trim() === nm; })[0];
+  if (it) return round2(amt - n(it.itemCost) * qty);
+  return 0;
+}
 function dayIndex(){
   var ver = window.__DATA_VER || 0;
   if (_dayIdx.ver === ver) return _dayIdx.days;
   var days = {};
   function bucket(d){
-    if (!days[d]) days[d] = { heads: {}, lines: [], returns: 0, expenses: 0, collected: 0, debt: 0, debtRows: 0, cancelled: 0 };
+    if (!days[d]) days[d] = { heads: {}, lines: [], returns: 0, retProfit: 0, expenses: 0, collected: 0, debt: 0, debtRows: 0, cancelled: 0 };
     return days[d];
   }
   T('invs').forEach(function(r){ var d = normDay(r.invoice_date); if (!d) return; bucket(d).heads[String(r.invoice)] = r; });
   T('daily_sales').forEach(function(r){ var d = normDay(r.date); if (!d) return; bucket(d).lines.push(r); });
-  T('back_sales').forEach(function(r){ var d = normDay(r.back_date); if (!d) return; bucket(d).returns += n(r.total); });
+  T('back_sales').forEach(function(r){
+    var d = normDay(r.back_date); if (!d) return;
+    var b = bucket(d);
+    b.returns = round2(b.returns + n(r.total));
+    /* 2.1.72: ربح المرتجع — بناخده من سطر البيع الأصلي بنسبة الكمية المرتجعة */
+    b.retProfit = round2((b.retProfit || 0) + returnProfitOf(r));
+  });
   /* مصروفات حقيقية بس — البرنامج القديم سجّل مرتجعات بيع جوه المصروفات */
   T('expense').forEach(function(r){
     var d = normDay(r.date); if (!d) return;
@@ -853,7 +879,7 @@ function dayStats(day){
   day = normDay(day) || nowISO();
   var ck = day + '#' + (window.__DATA_VER || 0);
   if (_dayCache[ck]) return _dayCache[ck];
-  var idx = dayIndex()[day] || { heads: {}, lines: [], returns: 0, expenses: 0, collected: 0, debt: 0, debtRows: 0, cancelled: 0 };
+  var idx = dayIndex()[day] || { heads: {}, lines: [], returns: 0, retProfit: 0, expenses: 0, collected: 0, debt: 0, debtRows: 0, cancelled: 0 };
   var heads = idx.heads, lines = idx.lines, linesBy = {};
   lines.forEach(function(l){ var k = String(l.invoice); (linesBy[k] = linesBy[k] || []).push(l); });
   var keys = {};
@@ -887,7 +913,7 @@ function dayStats(day){
     total: round2(total), discount: round2(discount),
     cash: round2(cash), card: round2(card), credit: round2(credit),
     instapay: round2(instapay), vodafone: round2(vodafone), remain: round2(remain),
-    items: round2(items), returns: round2(returns), expenses: round2(expenses),
+    items: round2(items), returns: round2(returns), returnsProfit: round2(idx.retProfit || 0), expenses: round2(expenses),
     collected: round2(collected), cancelled: cancelled,
     net: round2(total - returns - expenses)
   };
@@ -1714,7 +1740,7 @@ ACT.stockTransfer = function(d){
         '</select>' +
         (others.length ? '' : '<div class="tsub">مفيش مخزن تاني — ضيف مخزن الأول من «إضافة مخزن»</div>') + '</div>' +
       '<div class="field"><label>الكمية</label><input class="inp" id="tr-qty" inputmode="decimal" value="' + esc(String(n(it.count))) + '"></div>' +
-      '<div class="note info">لو الكمية أقل من المتاح: المصدر بينقص والصنف بيتفتح له سطر بكود جديد في المخزن التاني بنفس الاسم والسعر (البيانات الأصلية مالهاش كمية لكل مخزن).</div>',
+      '<div class="note info">لو الكمية أقل من المتاح: المصدر بينقص والصنف بيتنقل للمخزن التاني بنفس الكود والاسم والسعر (البيانات الأصلية مالهاش كمية لكل مخزن).</div>',
     actions: '<button class="btn" data-act="modalClose">إلغاء</button>' +
       '<button class="btn primary" data-act="stockTransferOk" data-id="' + esc(it.id) + '">نقل</button>'
   });
@@ -1838,6 +1864,8 @@ function appHostExists(){
 }
 function appHost(){
   try {
+    /* 2.1.71: نسخة Electron بتوصل نفس الجسر على window.shopHost */
+    if (window.shopHost && typeof window.shopHost.PrintPage === 'function') return window.shopHost;
     if (window.chrome && window.chrome.webview && window.chrome.webview.hostObjects)
       return window.chrome.webview.hostObjects.shopHost;
   } catch (e) {}
@@ -1870,32 +1898,55 @@ function pagesExeUrl(v){
 }
 ACT.appUpdate = function(){
   var h = appHost();
-  if (!h){ toast('التحديث من داخل البرنامج يعمل في نسخة ويندوز فقط', 'warn'); return; }
-  updBox('<div class="upd-t">تحديث البرنامج</div><div class="upd-b" id="upd-msg">جارٍ البحث عن آخر نسخة…</div>' +
+  updBox('<div class="upd-t">تحديث البرنامج</div><div class="upd-b" id="upd-msg">جارٍ التحقق من آخر إصدار…</div>' +
          '<div class="upd-a"><button class="awg-b" data-act="updClose">إغلاق</button></div>');
-  h.CheckUpdate(UPDATE_API).then(function(raw){
-    var rel;
-    try { rel = JSON.parse(raw); } catch (e) { document.getElementById('upd-msg').textContent = 'رد غير مفهوم من السيرفر'; return; }
-    if (rel.error){ document.getElementById('upd-msg').textContent = 'تعذّر الاتصال بالخادم: ' + rel.error; return; }
-    var latest = String(rel.tag_name || '').replace(/[^0-9.]/g, '');
-    var exe = (rel.assets || []).filter(function(a){ return /\.exe$/i.test(a.name); })[0];
-    if (!exe){ document.getElementById('upd-msg').textContent = 'لا يوجد ملف تثبيت في النسخة ' + latest; return; }
-    window.__upd = { ver: latest, url: exe.browser_download_url, name: exe.name, size: exe.size, digest: exe.digest || '' };
-    if (verCmp(latest, VERSION) <= 0){
-      document.getElementById('upd-msg').innerHTML = 'البرنامج محدّث — النسخة الحالية ' + VERSION;
+  var msg = function(){ return document.getElementById('upd-msg'); };
+  if (!h || !h.CheckUpdate){
+    if (msg()) msg().innerHTML = 'التحديث الأونلاين شغال في نسخة ويندوز بس.<br>النسخة الحالية: <b>' + VERSION + '</b>';
+    return;
+  }
+  h.CheckUpdate().then(function(raw){
+    var j;
+    try { j = JSON.parse(raw); } catch(e){ if (msg()) msg().textContent = 'رد غير مفهوم من الخادم'; return; }
+    if (j.error){ if (msg()) msg().textContent = j.error; return; }
+    if (!j.newer){
+      if (msg()) msg().innerHTML = 'إنت على آخر إصدار — <b>' + VERSION + '</b>';
       return;
     }
-    var mb = (exe.size / 1048576).toFixed(2);
-    var relPage = 'https://github.com/mmayah/salesflow/releases/latest';
-    document.getElementById('upd-msg').innerHTML =
-      'في نسخة جديدة <b>' + latest + '</b><br>الحجم: <b>' + mb + ' ميجا</b><br>النسخة الحالية: ' + VERSION +
-      '<div class="upd-hint">يمكنك تنزيلها من المتصفح من هنا: <b dir="ltr">' + relPage + '</b><br>' +
-      'بعد ما تنزّل الملف، اختاره من زرار <b>«تحديث من ملف»</b> تحت — وده الطريق المضمون.</div>';
+    var mb = (j.size / 1048576).toFixed(2);
+    var when = String(j.published || '').slice(0, 10);
+    window.__upd = j;
+    if (msg()) msg().innerHTML = 'في نسخة جديدة <b>' + j.latest + '</b><br>الحجم: <b>' + mb + ' ميجا</b>' +
+      (when ? '<br>تاريخ النشر: ' + when : '') + '<br>النسخة الحالية: ' + VERSION;
     document.getElementById('upd-box').insertAdjacentHTML('beforeend',
-      '<div class="upd-a"><button class="awg-b upd-go" data-act="updFile">تحديث من ملف نزّلته من المتصفح</button>' +
-      '<button class="awg-b" data-act="updOpenPage">فتح صفحة التحديثات في المتصفح</button></div>' +
-      '<div class="upd-a"><button class="awg-b" data-act="updDownload" title="ممكن ما يشتغلش على بعض الأجهزة — لو حصل، استخدم التحديث من ملف">محاولة التنزيل من داخل البرنامج</button></div>');
-  });
+      '<div class="upd-a"><button class="awg-b upd-go" data-act="updRun">نزّل وحدّث</button>' +
+      '<button class="awg-b" data-act="updClose">بعدين</button></div>');
+  }).catch(function(e){ if (msg()) msg().textContent = 'تعذّر التحقق من التحديث: ' + (e && e.message ? e.message : e); });
+};
+ACT.updRun = function(){
+  var h = appHost(), u = window.__upd;
+  var msg = function(){ return document.getElementById('upd-msg'); };
+  if (!h || !u || !h.RunUpdate){ if (msg()) msg().textContent = 'التحديث من البرنامج مش متاح هنا'; return; }
+  var go = function(){
+    if (msg()) msg().innerHTML = 'بنزّل التحديث… البرنامج هيقفل ويفتح لوحده لما يخلص.';
+    h.RunUpdate(u.url, u.digest).then(function(raw){
+      var j = {};
+      try { j = JSON.parse(raw); } catch(e){}
+      if (j.ok){
+        try { auditAdd('تحديث أونلاين', 'update', u.latest, '', 'تم التنزيل والتطبيق', ''); save(); } catch(e){}
+        if (msg()) msg().innerHTML = 'تم التنزيل — البرنامج بيتقفل ويثبت التحديث.';
+      } else if (msg()) msg().textContent = (j.error || 'فشل التنزيل — البرنامج زي ما هو.');
+    }).catch(function(e){ if (msg()) msg().textContent = 'فشل التنزيل: ' + (e && e.message ? e.message : e); });
+  };
+  /* نسخة احتياطية تلقائية قبل التطبيق */
+  try {
+    if (typeof bkRun === 'function' && typeof bkCfg === 'function' && bkCfg().dir){
+      if (msg()) msg().textContent = 'بنعمل نسخة احتياطية قبل التحديث…';
+      Promise.resolve(bkRun('before-update')).then(go, go);
+      return;
+    }
+  } catch(e){}
+  go();
 };
 ACT.updClose = function(){ updHide(); };
 ACT.updFile = function(){
@@ -2597,14 +2648,29 @@ SCREENS.traders = function(){
   h += '</div></div>';
   return h;
 };
+/* 2.1.72: حركة التوريد ومرتجع الشراء للتاجر — بنحسب منها الرصيد الافتتاحي الحقيقي.
+   total في b2b_accounts = الرصيد الافتتاحي + التوريد − مرتجع الشراء، فبنرجع للأصل بالطرح. */
+function traderMoves(name){
+  var nm = customerNorm(name), buy = 0, back = 0;
+  (T('items_purchases') || []).forEach(function(r){ if (nm && customerNorm(r.supplier || '') === nm) buy += n(r.total); });
+  (T('back_recipt') || []).forEach(function(r){ if (nm && customerNorm(r.supplier || '') === nm) back += n(r.total); });
+  return { buy: round2(buy), back: round2(back) };
+}
+function traderOpening(row){
+  if (!row) return 0;
+  var m = traderMoves(row.name);
+  return round2(n(row.total) - m.buy + m.back);
+}
 /* إضافة/تعديل مورد أو تاجر — على جدول b2b_accounts الأصلي */
 function traderForm(r){
   var v = r || { name: '', phone: '', total: '', paid: '0' };
+  var opening = r ? traderOpening(r) : '';
   openModal({
     title: r ? 'تعديل ' + esc(v.name) : 'إضافة مورد / تاجر',
     body: '<div class="field"><label>الاسم</label><input class="inp" id="tr-name" data-autofocus value="' + esc(v.name) + '"></div>' +
       '<div class="grid2"><div class="field"><label>التليفون</label><input class="inp" id="tr-phone" dir="ltr" inputmode="tel" value="' + esc(v.phone || '') + '"></div>' +
-      '<div class="field"><label>رصيد افتتاحي (عليه)</label><input class="inp" id="tr-total" inputmode="decimal" value="' + esc(r ? v.total : '') + '"' + (r ? ' readonly' : '') + '></div></div>',
+      '<div class="field"><label>رصيد افتتاحي (عليه)</label><input class="inp" id="tr-total" inputmode="decimal" value="' + esc(opening) + '"></div></div>' +
+      (r ? '<div class="hint" style="margin-top:6px">الرصيد الافتتاحي لوحده — التوريد والمرتجعات بتتحسب لوحدها في كشف الحساب.</div>' : ''),
     actions: '<button class="btn" data-act="modalClose">إلغاء</button><button class="btn primary" data-act="traderSave" data-id="' + esc(r ? r.id : '') + '">حفظ</button>'
   });
 }
@@ -2625,7 +2691,11 @@ ACT.traderSave = function(d){
   if (d && d.id){
     var r = T('b2b_accounts').filter(function(x){ return String(x.id) === String(d.id); })[0];
     if (!r) return;
+    var openingNew = round2(n(document.getElementById('tr-total').value));
+    var mv = traderMoves(r.name);
     txSet(r, 'name', name); txSet(r, 'phone', phone);
+    /* الرصيد الكلي = الافتتاحي الجديد + التوريد − مرتجع الشراء (نفس معادلة traderOpening) */
+    txSet(r, 'total', s(round2(openingNew + mv.buy - mv.back)));
     txSet(r, 'remain', s(round2(n(r.total) - n(r.paid))));
     auditAdd('تعديل مورد', 'b2b', name, '', phone, '');
   } else {
