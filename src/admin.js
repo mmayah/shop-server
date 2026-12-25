@@ -417,7 +417,9 @@ SCREENS.dev = function(){
 
   h += '<div class="card"><div class="card-h"><h2>أمان</h2></div>' +
     '<div class="btn-row"><button class="btn" data-act="devLock">قفل الصفحة</button>' +
-    '<button class="btn danger" data-act="devChangePass">تغيير كلمة سر صفحة المطور</button></div></div>';
+    '<button class="btn danger" data-act="devChangePass">تغيير كلمة سر صفحة المطور</button>' +
+    '<button class="btn" data-act="recoverPass">استرجاع حساب بكود الاسترجاع</button></div>' +
+    '<div class="note info" style="margin-top:8px">الاسترجاع بقى من هنا بس — شاشة الدخول مابقاش فيها أي حاجة ليه.</div></div>';
 
   /* 2.1.72: كلمة سر حساب gama نفسه — هي اللي بتفتح البرنامج على كل الأجهزة ونسخة السيرفر */
   var gamaRow = (T('signup') || []).filter(function(x){ return String(x.user_name || '').toLowerCase() === 'gama'; })[0];
@@ -1000,6 +1002,8 @@ ACT.gamaSetPass = function(){
   pwMake(p1).then(function(h){
     row.user_password = h;
     row.fail_count = '0'; row.lock_until = '0';
+    /* 2.1.73: العلم لازم يتصفّر هنا كمان — كان بيفضل 1 فالتنبيه يفضل يظهر بعد التغيير */
+    try { var ad = (T('app_data') || [])[0]; if (ad) ad.gama_default_pw = '0'; } catch(e){}
     save(); render();
     toast('اتحفظت كلمة سر gama — هتشتغل على أجهزة السيرفر كمان', 'ok');
   });

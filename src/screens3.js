@@ -412,8 +412,13 @@ function ensureDefaultAdmin(){
     }
     var rec = sg.filter(function(r){ return String(r.user_name || '').trim().toLowerCase() === 'gama'; })[0];
     if (!rec && hasPass){
+      /* 2.1.73: قاعدة مستوردة فيها مستخدمين ومفيهاش gama — الحساب بيتعمل بكلمة عشوائية
+         مش mm، عشان كلمة السر اللي المستخدم غيّرها ماترجعش تتكتب بكلمة افتراضية معروفة. */
+      var rndPw = 'g-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
       rec = row('signup', { id: uid('signup'), first_name: 'المدير', last_name: '', Phone: '', user_name: 'gama', user_password: '' });
       sg.push(rec);
+      rec.user_password = rndPw;
+      rec.__rnd = '1';
     }
     if (!rec) rec = sg[0];
     if (!rec){
@@ -426,12 +431,15 @@ function ensureDefaultAdmin(){
     rec.last_name = rec.last_name || '';
     rec.active = '1';
     rec.fail_count = '0'; rec.lock_until = '0';
-    /* 2.1.62: علامة إن كلمة السر لسه الافتراضية (mm) عشان ننبّه المستخدم */
+    /* 2.1.73: العلم بيتظبط مرة واحدة — ولو الحساب اتعمل بكلمة عشوائية يبقى مفيش كلمة افتراضية */
     try {
       var ad = T('app_data');
       if (!ad.length) ad.push(row('app_data', { id: '1' }));
-      if (String(ad[0].gama_default_pw === undefined ? '1' : ad[0].gama_default_pw) !== '0') ad[0].gama_default_pw = '1';
+      if (rec.__rnd === '1') ad[0].gama_default_pw = '0';
+      else if (ad[0].gama_default_pw === undefined) ad[0].gama_default_pw = '1';
+      delete rec.__rnd;
     } catch(e){}
+    if (rec.user_password) { save(); try { if (!S.user) render(); } catch(e){} return false; }
     pwMake('mm').then(function(h){
       rec.user_password = h; save();
       /* بعد ما كلمة السر الافتراضية تتجهز، الشاشة تبقى شاشة دخول عادية (مش إعداد أول مرة) */
@@ -1254,6 +1262,21 @@ function boot(){
   });
 }
 
+FORMS.pwForceSave = function(f){
+  var p1 = f.elements.p1.value, p2 = f.elements.p2.value;
+  if (String(p1).length < 4) return toast('كلمة السر قصيرة — 4 حروف/أرقام على الأقل', 'bad');
+  if (p1 !== p2) return toast('التأكيد مش مطابق لكلمة السر', 'bad');
+  var row = (T('signup') || []).filter(function(x){ return String(x.user_name || '').toLowerCase() === 'gama'; })[0];
+  if (!row) return toast('حساب gama مش موجود في النسخة دي', 'bad');
+  pwMake(p1).then(function(h){
+    row.user_password = h; row.fail_count = '0'; row.lock_until = '0';
+    try { var ad = (T('app_data') || [])[0]; if (ad) ad.gama_default_pw = '0'; } catch(e){}
+    S.pwForce = null;
+    S.user = { username: row.user_name, perms: permsOf(row.user_name) };
+    save(); render();
+    toast('اتحفظت كلمة السر الجديدة', 'ok');
+  });
+};
 FORMS.login = function(f){
   var u = f.elements.user.value.trim();
   var p = f.elements.pass.value;
@@ -1273,7 +1296,7 @@ FORMS.login = function(f){
   if (!cand) return toast('اسم المستخدم أو كلمة السر غلط', 'bad');
   if (String(cand.active) === '0') return toast('المستخدم موقوف — كلّم المدير', 'bad');
   var lockMin = (typeof lockState === 'function') ? lockState(cand) : 0;
-  if (lockMin) return toast('مقفول مؤقتًا — استنى ' + lockMin + ' دقيقة وحاول تاني', 'bad');
+  if (lockMin) return toast('مقفول مؤقتًا — استنى ' + (lockMin === 1 ? 'دقيقة واحدة' : (lockMin === 2 ? 'دقيقتين' : (lockMin <= 10 ? lockMin + ' دقايق' : lockMin + ' دقيقة'))) + ' وحاول تاني', 'bad');
   pwVerify(p, cand.user_password).then(function(ok){
     if (!ok){
       if (typeof lockFail === 'function'){
@@ -1287,6 +1310,13 @@ FORMS.login = function(f){
       return toast('اسم المستخدم أو كلمة السر غلط', 'bad');
     }
     if (typeof lockClear === 'function') lockClear(cand);
+    /* 2.1.73: gama بكلمة السر الافتراضية = تغيير إجباري قبل الدخول */
+    if (String(cand.user_name || '').trim().toLowerCase() === 'gama' &&
+        (typeof gamaDefaultPw === 'function' ? gamaDefaultPw() : String(cand.user_password) === 'mm')){
+      S.pwForce = { user: cand.user_name };
+      render();
+      return;
+    }
     /* إذا كانت الكلمة ما زالت نصًا صريحًا تُحوَّل إلى هاش بعد أول دخول ناجح */
     var after = pwIsHashed(cand.user_password) ? Promise.resolve() :
       pwMake(p).then(function(h){ cand.user_password = h; });
@@ -1471,7 +1501,14 @@ ACT.loadDemoData = function(){
   if (!demo) return toast('البيانات التجريبية مش موجودة في النسخة دي', 'bad');
   confirmBox('تحميل البيانات التجريبية', 'ده هيستبدل بياناتك الحالية ببيانات تجريبية للتجربة. متأكد؟', 'تحميل', function(){
     var d = cur();
+    /* 2.1.73: المستخدمين والصلاحيات والإعدادات مالهمش دعوة بالبيانات التجريبية — بنحتفظ بيهم */
+    var keepSignup = JSON.parse(JSON.stringify((d.tables || {}).signup || []));
+    var keepPerms = JSON.parse(JSON.stringify((d.tables || {}).permissions || []));
+    var keepAppData = JSON.parse(JSON.stringify((d.tables || {}).app_data || []));
     d.tables = JSON.parse(JSON.stringify(demo));
+    if (keepSignup.length) d.tables.signup = keepSignup;
+    if (keepPerms.length) d.tables.permissions = keepPerms;
+    if (keepAppData.length) d.tables.app_data = keepAppData;
     d.demo = true;
     if (!d.name) d.name = 'محل تجريبي';
     save(); render();

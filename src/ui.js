@@ -754,6 +754,20 @@ function renderLogin(){
     if (bad.indexOf(nm) >= 0) return 'GAMA SOLUTIONS';
     return nm;
   };
+  /* 2.1.73: أول دخول لـgama بكلمة السر الافتراضية = شاشة تغيير إجبارية قبل أي حاجة تانية */
+  if (S.pwForce && S.pwForce.user){
+    document.getElementById('app').innerHTML = '<div class="login-wrap"><div class="login">' +
+      '<h1>' + esc(loginTitle()) + '</h1>' +
+      '<p><b>لازم تغيّر كلمة سر gama الافتراضية قبل ما تبدأ.</b></p>' +
+      '<form data-form="pwForceSave" autocomplete="off">' +
+        '<div class="field"><label>كلمة السر الجديدة</label><input class="inp" name="p1" type="password" autocomplete="new-password" data-autofocus></div>' +
+        '<div class="field"><label>تأكيد كلمة السر</label><input class="inp" name="p2" type="password" autocomplete="new-password"></div>' +
+        '<button class="btn primary block" type="submit">حفظ وبدء الاستخدام</button>' +
+      '</form>' +
+      '<div class="users-hint">حساب المطور gama — كلمة السر الافتراضية ممنوعة.</div>' +
+      '</div></div>';
+    return;
+  }
   if (needsSetup()){
     var first = (T('signup') || [])[0] || {};
     body =
@@ -775,7 +789,6 @@ function renderLogin(){
         '<div class="field"><label>كلمة السر</label><input class="inp" name="pass" type="password" autocomplete="off" value="" placeholder="ادخل كلمة المرور"></div>' +
         '<button class="btn primary block" type="submit">دخول</button>' +
       '</form>' +
-      '<div class="btn-row" style="margin-top:10px"><button class="btn sm" data-act="recoverPass">نسيت كلمة السر — استرجاع بكود الاسترجاع</button></div>' +
       (S.pwChanged ? '<div class="note ok" style="margin:10px 0 0">تم تغيير كلمة المرور على هذا الجهاز.</div>' : '') +
       '<div class="users-hint">' + esc(note) + '</div>';
   }
