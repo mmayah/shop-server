@@ -289,16 +289,37 @@ def main():
     out_path = sys.argv[2] if len(sys.argv) > 2 else '/tmp/seed.json'
     text = open(SRC, encoding='utf-8', errors='replace').read()
     tables, schemas = parse_dump(text)
+    demo_copy = None
     if mode == 'demo':
         tables, schemas = demo_tables(tables, schemas)
+    if mode == 'empty':
+        # بناء التثبيت: كل الجداول موجودة بالهيكل بدون صفوف + إعدادات افتراضية + مدير واحد
+        ad = (tables.get('app_data') or [{}])[0]
+        ad_row = {k: ad.get(k, '') for k in (schemas.get('app_data') or list(ad.keys()))}
+        ad_row['id'] = ad_row.get('id') or '1'
+        ad_row['gama_default_pw'] = '1'
+        ad_row['bk_keep'] = '5'
+        schemas = dict(schemas)
+        schemas['app_data'] = list(schemas.get('app_data') or list(ad_row.keys())) + ['gama_default_pw', 'bk_keep']
+        admin = {'id': 'user-admin', 'first_name': 'مدير', 'last_name': '', 'Phone': '',
+                 'user_name': 'gama', 'user_password': 'mm', 'active': '1',
+                 'fail_count': '0', 'lock_until': '0'}
+        demo_copy, _ = demo_tables({t: list(v) for t, v in tables.items()}, schemas)
+        tables = {t: [] for t in tables}
+        tables['app_data'] = [ad_row]
+        tables['signup'] = [admin]
+        if 'info' in tables:
+            tables['info'] = []
     online = (mode == 'online')
     seed = {
         'mode': mode,
         'demo': mode == 'demo',
+        'empty': mode == 'empty',
+        'demoTables': (demo_copy if mode == 'empty' else None),
         'loginRequired': True,   # الدخول إجباري في كل النسخ — البرنامج ما يفتحش من غير مستخدم وكلمة سر
         'hidePhones': online,
         'note': 'نسخة عرض — البيانات محفوظة على جهازك الأصلي' if online else '',
-        'name': (tables.get('info') or [{}])[0].get('name', 'المحل') if tables.get('info') else 'المحل',
+        'name': ((tables.get('info') or [{}])[0].get('name') if tables.get('info') else None) or ('محل جديد' if mode == 'empty' else 'المحل'),
         'tables': tables,
         'schemas': schemas,
     }

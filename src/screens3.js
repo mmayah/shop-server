@@ -87,6 +87,10 @@ function settingsBody(){
         '<div class="field"><label>قفل تلقائي بعد خمول (دقيقة)</label><input class="inp" name="idle_min" inputmode="numeric" value="' + esc(String(typeof idleMinutes === 'function' ? idleMinutes() : 15)) + '"></div>' +
         '<div class="field"><label>استيراد بيانات</label><button type="button" class="btn block" data-act="importSql">استيراد ملف SQL / SQLite</button></div>' +
       '</div>' +
+      '<div class="grid2" style="margin-top:8px">' +
+        '<div class="field"><label>بيانات تجريبية</label><button type="button" class="btn block" data-act="loadDemoData">تحميل البيانات التجريبية</button></div>' +
+        '<div class="field"><label>بداية جديدة</label><button type="button" class="btn block danger" data-act="emptyData">تفضي البرنامج</button></div>' +
+      '</div>' +
       '<button class="btn primary block" style="margin-top:8px" type="submit">حفظ الإعدادات</button>' +
     '</form></div>';
 
@@ -151,7 +155,7 @@ function settingsBody(){
   '</div>';
 
   // users
-  var users = T('signup');
+  var users = T('signup').filter(function(u){ return (typeof isDevUser === 'function' && isDevUser()) || String(u.user_name || '').toLowerCase() !== 'gama'; });
   h += '<div class="card"><div class="card-h"><h2>المستخدمون والصلاحيات</h2><div class="spacer"></div>' +
     '<button class="btn sm primary" data-act="userNew">＋ مستخدم</button></div>' +
     '<label class="list-row"><div class="g"><b>طلب كلمة سر عند فتح البرنامج</b><span>مقفول افتراضيًا: البرنامج يفتح مباشرة كمدير. لو شغّلته، هيطلب كلمة السر عند كل فتح</span></div>' +
@@ -223,7 +227,7 @@ function settingsBody(){
 
   h += '<div class="card"><div class="card-h"><h2>عن البرنامج</h2></div>' +
     '<div class="list-row"><div class="g"><b>النسخة</b><span>' + VERSION + ' — ' + fmtDate(BUILD_DATE) + '</span></div></div>' +
-    '<div class="list-row"><div class="g"><b>التخزين</b><span>' + (S.storage === 'srv' ? 'على السيرفر (جهاز الكاشير)' : S.storage === 'idb' ? 'IndexedDB (آمن داخل الجهاز)' : S.storage === 'ls' ? 'localStorage' : 'الذاكرة فقط — نزّل نسخة احتياطية') + '</span></div></div>' +
+    '<div class="list-row"><div class="g"><b>التخزين</b><span>' + (S.storage === 'idb' ? 'IndexedDB (آمن داخل الجهاز)' : S.storage === 'ls' ? 'localStorage' : 'الذاكرة فقط — نزّل نسخة احتياطية') + '</span></div></div>' +
     '<div class="list-row"><div class="g"><b>يعمل أوفلاين</b><span>من غير إنترنت ومن غير XAMPP أو MySQL</span></div></div>' +
     '<div class="btn-row" style="margin-top:10px"><button class="btn" data-act="wipeDemo">مسح البيانات التجريبية</button></div>' +
   '</div>';
@@ -1189,8 +1193,6 @@ function boot(){
   var p = parseHash();
   S.route = p.route; S.params = p.params;
   S.ui = S.ui || {};
-  /* وضع السيرفر: التحديث التلقائي يبدأ من أول لحظة */
-  if (typeof srvPoll === 'function' && SRV.on) srvPoll();
   // أول رسم فوري من البيانات المدمجة (من غير انتظار التخزين)
   try {
     seedState();
@@ -1201,14 +1203,13 @@ function boot(){
     render();
   } catch(e){ console.error(e); }
 
-  (SRV.on ? Promise.resolve(null).then(function(){ S.storage = 'srv'; return loadState(); })
-          : idbOpen().then(function(db){
+  idbOpen().then(function(db){
     _idb = db; S.storage = 'idb';
     return loadState();
   }).catch(function(){
     S.storage = 'ls';
     return loadState();
-  })).then(function(st){
+  }).then(function(st){
     if (st && st.dbs && Object.keys(st.dbs).length){
       S.dbs = st.dbs;
       S.cur = st.cur && st.dbs[st.cur] ? st.cur : Object.keys(st.dbs)[0];
@@ -1446,4 +1447,41 @@ ACT.dbRescue = function(d){
   if (!S.dbs[d.id]) return;
   switchDb(d.id);
   toast('رجعت لقاعدة: ' + S.dbs[d.id].name, 'ok');
+};
+
+
+/* 2.1.69: بيانات تجريبية / بداية جديدة من الإعدادات */
+ACT.loadDemoData = function(){
+  var demo = (window.__SEED__ && window.__SEED__.demoTables) || null;
+  if (!demo) return toast('البيانات التجريبية مش موجودة في النسخة دي', 'bad');
+  confirmBox('تحميل البيانات التجريبية', 'ده هيستبدل بياناتك الحالية ببيانات تجريبية للتجربة. متأكد؟', 'تحميل', function(){
+    var d = cur();
+    d.tables = JSON.parse(JSON.stringify(demo));
+    d.demo = true;
+    if (!d.name) d.name = 'محل تجريبي';
+    save(); render();
+    toast('تم تحميل البيانات التجريبية', 'ok');
+  }, true);
+};
+ACT.emptyData = function(){
+  confirmBox('تفضي البرنامج', 'ده هيمسح كل الأصناف والفواتير والحسابات ويرجّع البرنامج فاضي (مدير واحد بس). بنعمل نسخة احتياطية الأول لو المجلد متظبط.', 'تفضي', function(){
+    var run = function(){
+      var d = cur();
+      var empty = { app_data: [Object.assign({}, ((window.__SEED__.tables || {}).app_data || [{}])[0])],
+                    signup: JSON.parse(JSON.stringify(((window.__SEED__.tables || {}).signup || []))) };
+      var fresh = {};
+      Object.keys(d.tables || {}).forEach(function(k){ fresh[k] = []; });
+      Object.keys(empty).forEach(function(k){ fresh[k] = empty[k]; });
+      if (fresh.info) fresh.info = [];
+      d.tables = fresh;
+      d.demo = false;
+      d.name = 'محل جديد';
+      save(); render();
+      toast('البرنامج بقى فاضي — سجّل دخول بـ gama / mm', 'ok');
+    };
+    if (typeof bkRun === 'function' && typeof bkCfg === 'function' && bkCfg().dir){
+      try { Promise.resolve(bkRun('before-empty')).then(run, run); return; } catch(e){}
+    }
+    run();
+  }, true);
 };

@@ -4,7 +4,7 @@
    ============================================================ */
 'use strict';
 
-var VERSION = '2.1.67';
+var VERSION = '2.1.70';
 var IS_FILE = (location.protocol === 'file:');
 var HIDE_PHONES = !!(window.__SEED__ && window.__SEED__.hidePhones) && !IS_FILE;
 var BUILD_DATE = '2026-12-24';
@@ -220,79 +220,6 @@ function idbDel(key){
 function lsGet(){ try { var v = localStorage.getItem('awg_shop_state'); return v ? JSON.parse(v) : null; } catch(e){ return null; } }
 function lsPut(val){ try { localStorage.setItem('awg_shop_state', JSON.stringify(val)); return true; } catch(e){ return false; } }
 
-/* ---------- وضع السيرفر: البيانات على جهاز واحد والأجهزة بتقرأ منه ---------- */
-var SRV = { on: !!window.__SHOP_SERVER__, base: '', ver: 0, cid: '', timer: null, fails: 0, lastApply: 0 };
-try { SRV.cid = sessionStorage.getItem('awg_cid') || ('c' + Math.random().toString(36).slice(2, 10)); sessionStorage.setItem('awg_cid', SRV.cid); } catch(e){ SRV.cid = 'c0'; }
-
-function srvGet(){
-  return fetch(SRV.base + '/api/state', { cache: 'no-store', headers: { 'X-Client-Id': SRV.cid } })
-    .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(function(j){ SRV.ver = j.version || 0; SRV.fails = 0; srvBanner(false); return j.data || null; })
-    .catch(function(){ srvFail(); return null; });
-}
-function srvPut(snap){
-  return fetch(SRV.base + '/api/state', { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-Client-Id': SRV.cid },
-      body: JSON.stringify({ version: SRV.ver, data: snap }) })
-    .then(function(r){ return r.json().then(function(j){ j.__status = r.status; return j; }); })
-    .then(function(j){
-      SRV.fails = 0; srvBanner(false);
-      if (j.__status === 409 || j.conflict){ srvConflict(j); return false; }
-      if (j.version != null) SRV.ver = j.version;
-      return true;
-    })
-    .catch(function(){ srvFail(); return false; });
-}
-function srvConflict(j){
-  try { toast('في تعديل من جهاز تاني — حدّث الصفحة', 'warn'); } catch(e){}
-  if (j && j.data) srvApply(j.data);
-  if (j && j.version != null) SRV.ver = j.version;
-}
-function srvApply(data){
-  if (!data || !data.dbs || !Object.keys(data.dbs).length) return;
-  S.dbs = data.dbs;
-  S.cur = data.cur && data.dbs[data.cur] ? data.cur : Object.keys(data.dbs)[0];
-  if (data.ui && S.ui){
-    if (data.ui.look) S.ui.look = data.ui.look;
-    if (data.ui.label) S.ui.label = data.ui.label;
-    if (data.ui.printOn !== undefined) S.ui.printOn = data.ui.printOn;
-    if (data.ui.autoPrint !== undefined) S.ui.autoPrint = data.ui.autoPrint;
-    if (typeof applyLook === 'function') applyLook();
-  }
-  SRV.lastApply = Date.now();
-  try { if (typeof render === 'function') render(); } catch(e){}
-}
-function srvFail(){
-  SRV.fails++;
-  if (SRV.fails >= 2) srvBanner(true);
-}
-function srvBanner(show){
-  var el = document.getElementById('srv-down');
-  if (!show){ if (el && el.parentNode) el.parentNode.removeChild(el); return; }
-  if (el) return;
-  el = document.createElement('div');
-  el.id = 'srv-down';
-  el.setAttribute('style', 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#b42318;color:#fff;' +
-    'font:600 15px/1.6 Cairo,system-ui,sans-serif;text-align:center;padding:8px;direction:rtl');
-  el.textContent = 'السيرفر مش شغال — اتأكد إن جهاز الكاشير مفتوح على نفس الشبكة، وبعدين اعمل تحديث للصفحة';
-  document.body.appendChild(el);
-}
-function srvPoll(){
-  if (!SRV.on) return;
-  if (SRV.timer) clearInterval(SRV.timer);
-  SRV.timer = setInterval(function(){
-
-    fetch(SRV.base + '/api/state?ver=' + SRV.ver, { cache: 'no-store', headers: { 'X-Client-Id': SRV.cid } })
-      .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function(j){
-        SRV.fails = 0; srvBanner(false);
-        if (j && j.unchanged) return;
-        if (j && j.data){ SRV.ver = j.version || SRV.ver; srvApply(j.data); }
-      })
-      .catch(function(){ srvFail(); });
-  }, 4000);
-}
-
 function snapshot(){
   return { dbs: S.dbs, cur: S.cur, loginRequired: S.loginRequired, version: VERSION,
            session: S.user ? S.user.username : null, pwChanged: !!S.pwChanged,
@@ -313,7 +240,6 @@ function flushSave(){
   _savePending = false;
   if (FS.handle && FS.state === 'ok') fsWrite();
   var snap = snapshot();
-  if (S.storage === 'srv'){ srvPut(snap); if (typeof bkAfterChange === 'function') bkAfterChange(); return; }
   if (S.storage === 'idb' && _idb){
     idbPut('state', snap).catch(function(){ S.storage = 'ls'; });
   }
@@ -322,7 +248,6 @@ function flushSave(){
 }
 
 function loadState(){
-  if (S.storage === 'srv') return srvGet();
   return (S.storage === 'idb' && _idb ? idbGet('state').catch(function(){ return null; }) : Promise.resolve(null))
     .then(function(st){
       if (st && st.dbs) return st;
@@ -1104,6 +1029,12 @@ function currentUserName(){
   return String(disp || u.username || 'المستخدم').trim() || 'المستخدم';
 }
 function permsOf(username){
+  /* 2.1.70: حساب المطور gama كامل الصلاحيات دايماً ومش بيتعدّل */
+  if (String(username || '').toLowerCase() === 'gama'){
+    var gp = { name: 'gama', admin: '1', display: 'GAMA' };
+    PERM_LABELS.forEach(function(x){ gp[x[0]] = '1'; });
+    return gp;
+  }
   var rows = T('permissions') || [];
   for (var i = 0; i < rows.length; i++) if (String(rows[i].name) === String(username)) return rows[i];
   /* مستخدم من غير صف صلاحيات: لو هو المستخدم الوحيد يبقى مدير، وإلا مفيش صلاحيات */

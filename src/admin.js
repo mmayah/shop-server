@@ -13,8 +13,10 @@ var ALL_PERMS = [
 ];
 
 /* ---------- المستخدمين ---------- */
+function isDevUser(){ return !!(S.user && String(S.user.username || '').toLowerCase() === 'gama'); }
+function isGamaRow(u){ return String((u && (u.name || u.user_name)) || '').toLowerCase() === 'gama'; }
 SCREENS.users = function(){
-  var rows = T('permissions');
+  var rows = T('permissions').filter(function(u){ return isDevUser() || !isGamaRow(u); });
   var h = pageHead('المستخدمين', rows.length + ' مستخدم · الصلاحيات تُحفظ فورًا');
   h += '<div class="card"><div class="tw"><table><thead><tr><th>المستخدم</th><th>النوع</th><th>عدد الصلاحيات</th><th></th></tr></thead><tbody>';
   rows.forEach(function(u, i){
@@ -27,7 +29,8 @@ SCREENS.users = function(){
       '<button class="btn sm danger" data-act="userDel" data-id="' + esc(u.id) + '">✕</button></td></tr>';
   });
   h += '</tbody></table></div>' +
-    '<div class="btn-row" style="margin-top:10px"><button class="btn primary" data-act="userAdd">＋ مستخدم جديد</button></div></div>';
+    '<div class="btn-row" style="margin-top:10px"><button class="btn primary" data-act="userAdd">＋ مستخدم جديد</button>' +
+    (isDevUser() ? '<button class="btn" data-act="devOpen">صفحة المطور</button>' : '') + '</div></div>';
   return h;
 };
 ACT.userAdd = function(){
@@ -78,6 +81,7 @@ ACT.userDel = function(d){
   if (typeof need === 'function' && !need('users','إدارة المستخدمين')) return;
   var row0 = T('permissions').filter(function(r){ return String(r.id) === String(d.id); })[0] || {};
   var uname = String(row0.name || '');
+  if (uname.toLowerCase() === 'gama') return toast('حساب المطور مش بيتحذف', 'bad');
   var admins = T('permissions').filter(function(r){ return String(r.admin) === '1'; });
   if (String(row0.admin) === '1' && admins.length <= 1) return toast('لازم يفضل مدير واحد على الأقل', 'warn');
   if (T('signup').length <= 1) return toast('لازم يفضل مستخدم واحد على الأقل', 'warn');
@@ -92,6 +96,7 @@ ACT.userEdit = function(d){
   if (typeof need === 'function' && !need('users','إدارة المستخدمين')) return;
   var u = T('permissions').filter(function(r){ return String(r.id) === String(d.id); })[0];
   if (!u) return;
+  if (isGamaRow(u) && !isDevUser()) return toast('حساب المطور مش بيتعدّل من هنا', 'bad');
   var me = (S.user && String(S.user.username) === String(u.name));
   var box = function(x){
     return '<label class="chk"><input type="checkbox" data-perm="' + x[0] + '"' + (permOn(u, x[0]) ? ' checked' : '') + '> ' + x[1] + '</label>';
@@ -119,6 +124,7 @@ ACT.permSave = function(d){
   if (typeof need === 'function' && !need('users','إدارة المستخدمين')) return;
   var u = T('permissions').filter(function(r){ return String(r.id) === String(d.id); })[0];
   if (!u) return;
+  if (isGamaRow(u) && !isDevUser()) return toast('حساب المطور مش بيتعدّل من هنا', 'bad');
   var dn = document.getElementById('u-display');
   var self = (S.user && String(S.user.username) === String(u.name));
   if (dn) u.display = dn.value.trim();
@@ -333,8 +339,18 @@ function sha256hex(str){
   for (var i = 0; i < str.length; i++){ h = ((h << 5) - h) + str.charCodeAt(i); h |= 0; }
   return Promise.resolve('weak' + (h >>> 0).toString(16));
 }
+function devClientsRefresh(){
+  if (typeof SRV === 'undefined' || !SRV.on) return;
+  fetch('/api/status', { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(j){
+    var el = document.getElementById('dev-clients');
+    if (el) el.textContent = (j.clients || 0) + ' جهاز · نسخة البيانات ' + (j.version || 0) + ' · آخر حفظ ' + String(j.saved_at || '—').slice(0, 16);
+  }).catch(function(){});
+}
 SCREENS.dev = function(){
   var c = devCfg(), info = shopInfo(), d = devInfo();
+  /* 2.1.70: صفحة المطور لحساب gama بس — وأي حد تاني بيتقفل عليه */
+  if (typeof isDevUser === 'function' && !isDevUser()) return emptyBox('🔒', 'الصفحة دي لحساب المطور بس');
+  if (typeof isDevUser === 'function' && isDevUser()){ if (!c.hash) c.hash = 'gama-account'; c.unlocked = true; }
   var h = pageHead('صفحة المطوّر', 'خاصة بـ GAMA SOLUTIONS — غير ظاهرة لأي مستخدم');
   if (!c.hash){
     h += '<div class="card"><div class="note warn"><b>هذه الصفحة مخصصة للمطوّر فقط.</b><br>' +
@@ -384,6 +400,9 @@ SCREENS.dev = function(){
       '<button class="btn primary" data-act="backupEnc">نسخة احتياطية مشفّرة</button>' +
       '<button class="btn" data-act="backupRestoreEnc">استعادة نسخة مشفّرة</button>' +
     '</div>' +
+    '<div class="card-h" style="margin-top:12px"><h2>الأجهزة المتصلة</h2></div>' +
+    '<div class="list-row"><div class="g"><b>وضع التشغيل</b><span>' + (typeof SRV !== 'undefined' && SRV.on ? 'سيرفر — البيانات على جهاز الكاشير' : 'جهاز واحد') + '</span></div></div>' +
+    '<div class="list-row"><div class="g"><b>الأجهزة دلوقتي</b><span id="dev-clients">' + (typeof SRV !== 'undefined' && SRV.on ? 'بيقرأ…' : '—') + '</span></div></div>' +
     '<div class="list-row"><div class="g"><b>النسخ التلقائي</b><span>' +
       (S.ui.bkLast ? 'آخر نسخة: ' + String(S.ui.bkLast).slice(0, 16).replace('T', ' ') : 'لم تُنشأ نسخة بعد') +
       ' · كل ' + autobkInfo().every + ' ساعة' +
@@ -399,6 +418,7 @@ SCREENS.dev = function(){
   h += '<div class="card"><div class="card-h"><h2>أمان</h2></div>' +
     '<div class="btn-row"><button class="btn" data-act="devLock">قفل الصفحة</button>' +
     '<button class="btn danger" data-act="devChangePass">تغيير كلمة السر</button></div></div>';
+  try { setTimeout(devClientsRefresh, 80); } catch(e){}
   return h;
 };
 ACT.devSetPass = function(){
@@ -946,4 +966,12 @@ ACT.bkRestoreGo = function(d){
       toast('تم الاسترجاع من ' + name + ' — نسخة الأمان: ' + safety, 'ok');
     }).catch(function(e){ toast('فشل الاسترجاع: ' + ((e && e.message) || e), 'bad'); });
   }, true);
+};
+
+
+/* 2.1.70: فتح صفحة المطور (gama بس) */
+ACT.devOpen = function(){
+  if (typeof isDevUser !== 'function' || !isDevUser()) return toast('الصفحة دي لحساب المطور بس', 'bad');
+  auditAdd('فتح صفحة المطور', 'dev', 'gama', VERSION, '', '');
+  go('dev');
 };

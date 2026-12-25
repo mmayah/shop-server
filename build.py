@@ -56,3 +56,5 @@ if __name__ == '__main__':
         build('online', 'index.html', 'GAMA SOLUTIONS')
     if which in ('all', 'offline'):
         build('offline', 'shop-real.html', 'GAMA SOLUTIONS')
+    if which in ('all', 'empty'):
+        build('empty', 'shop.html', 'GAMA SOLUTIONS')

@@ -592,11 +592,13 @@ function recVerify(code){
 /* قفل بعد 5 محاولات غلط */
 var LOCK_TRIES = 5, LOCK_MIN = 5;
 function lockState(u){
+  if (String((u && u.user_name) || '').toLowerCase() === 'gama') return 0;   /* حساب المطور مايتقفلش */
   var until = parseInt(u.lock_until || '0', 10) || 0;
   if (until && Date.now() < until) return Math.ceil((until - Date.now()) / 60000);
   return 0;
 }
 function lockFail(u){
+  if (String((u && u.user_name) || '').toLowerCase() === 'gama') return;   /* محاولات gama مش بتتحسب */
   u.fail_count = String((parseInt(u.fail_count || '0', 10) || 0) + 1);
   if (parseInt(u.fail_count, 10) >= LOCK_TRIES){ u.lock_until = String(Date.now() + LOCK_MIN * 60000); u.fail_count = '0'; }
   save();
